@@ -203,6 +203,9 @@ export class LiveCall {
   private phoneGoneTimer: ReturnType<typeof setTimeout> | null = null;
   /** When the caller's audio last carried speech, by its loudness. */
   private callerSpeechAt = 0;
+  /** The caller's last transcribed words: over SIP their audio never passes
+   *  through here, so this is the only sign that they are talking. */
+  private callerTextAt = 0;
   /** The caller's line noise, so a street does not count as talking. */
   private noiseFloor = 200;
   /** The voice has said something, so a late greeting would be odd. */
@@ -674,6 +677,7 @@ export class LiveCall {
         this.greetWhenQuiet(greeting);
         break;
       case "session.input_transcript.delta":
+        if (msg.delta?.trim()) this.callerTextAt = Date.now();
         if (this.voice && !this.voice.heard && msg.delta?.trim()) {
           this.voice.heard = true;
           this.clog({ ev: "conf voice hears", i: this.voice.i, text: msg.delta });
@@ -723,8 +727,13 @@ export class LiveCall {
     const opening = this.cfg?.opening;
     if (!greeting && !opening) return;
     const gen = this.voiceGen;
-    this.afterCallerPause(GREET_WAIT_MAX_MS, () => {
-      if (gen !== this.voiceGen || this.voiceSpoke) return;
+    const greet = () => {
+      if (gen !== this.voiceGen) return;
+      // In a conference the first voice waits muted: let it be heard now.
+      const muted = this.cfg?.itemsVia === "conference" && this.voice?.i === 0;
+      if (muted) void this.unmute(0, Date.now(), "voice0");
+      // Anything it said while muted went unheard: it still opens the call.
+      if (this.voiceSpoke && !muted) return;
       this.send({
         type: "session.instructions.append",
         delegation_id: null,
@@ -732,7 +741,32 @@ export class LiveCall {
           ? `Open the call now. ${opening} If the caller starts speaking, stop at once and listen.`
           : `Now say the following, exactly, then wait for the caller: "${greeting}" If the caller starts speaking, stop at once and listen.`,
       });
-    });
+    };
+    if (this.cfg?.placed) return this.greetAPerson(greet);
+    this.afterCallerPause(GREET_WAIT_MAX_MS, greet);
+  }
+
+  /** A call we placed opens only once a person is there. A person picks up
+   *  with a few words ("Hallo?") and waits; a mailbox greeting runs on. Greeting
+   *  at its first pause, the voice spoke into Jan's mailbox three times before
+   *  the word check hung up (2 Dec). Silence for 4 s is a person waiting. */
+  private greetAPerson(greet: () => void): void {
+    const start = Date.now();
+    // Muted in a conference, what the voice says before this is unheard.
+    const unheard = this.cfg?.itemsVia === "conference";
+    const tick = () => {
+      if (this.ended || (this.voiceSpoke && !unheard)) return;
+      const heard = [...this.lines.filter((l) => l.role === "user").map((l) => l.text), this.buf?.role === "user" ? this.buf.text : ""]
+        .join(" ")
+        .split(/\s+/)
+        .filter((w) => /\p{L}/u.test(w)).length;
+      if (heard > 8) return void this.hangUpOnMailbox();
+      if (heard > 0 && Date.now() - Math.max(this.callerSpeechAt, this.callerTextAt) >= 1200) return greet();
+      if (heard === 0 && Date.now() - start >= 4000) return greet();
+      if (Date.now() - start >= 15_000) return greet();
+      setTimeout(tick, 100);
+    };
+    tick();
   }
 
   /** Runs `fn` once the caller has paused, or after `maxMs` regardless. */
@@ -827,6 +861,13 @@ export class LiveCall {
     await this.persist();
   }
 
+  /** The far end has spoken after the voice did, twice over: a person
+   *  answering, not a greeting playing on. */
+  private humanHeard(): boolean {
+    const firstVoice = this.lines.findIndex((l) => l.role === "assistant");
+    return firstVoice >= 0 && this.lines.slice(firstVoice).filter((l) => l.role === "user" && !isNoise(l.text)).length >= 1;
+  }
+
   /** Early in a call the line placed, words only a recording says. Timed
    *  from the far end's first line: the greeting starts when it picks up. */
   private isMailbox(text: string): boolean {
@@ -892,6 +933,19 @@ export class LiveCall {
   private async delegate(id: string): Promise<void> {
     // The caller's words may still be in the buffer when the voice decides.
     if (this.buf?.role === "user") await this.flush();
+    if (this.ended) return;
+    // A mailbox greeting asks things too ("send an email to …"), and on 2 Dec
+    // the voice handed one to the session before the mailbox check hung up.
+    // On a placed call nothing goes to the session until the far end has
+    // answered the voice once: a recording does not.
+    if (this.cfg?.placed && !this.humanHeard()) {
+      this.send({
+        type: "session.commentary.append",
+        delegation_id: id,
+        content: "Not yet: first make sure a person is on the line. If this was a recorded greeting, say nothing.",
+      });
+      return;
+    }
     // Nobody to hand it to: say so at once rather than after the claim wait.
     if (this.cfg?.unwatched) {
       this.handedOffUpTo = this.lines.length;
@@ -1478,11 +1532,11 @@ export class LiveCall {
     }
   }
 
-  private async unmute(i: number, from: number): Promise<void> {
+  private async unmute(i: number, from: number, label = `standby${i}`): Promise<void> {
     const sid = await this.conferenceSid();
     if (sid && this.cfg?.accountSid)
       await telnyx
-        .muteTexmlParticipant(this.env.TELNYX_API_KEY, this.cfg.accountSid, sid, `standby${i}`, false)
+        .muteTexmlParticipant(this.env.TELNYX_API_KEY, this.cfg.accountSid, sid, label, false)
         .catch((err) => this.clog({ ev: "conf unmute failed", err: (err as Error).message }));
     this.clog({ ev: "conf unmuted", i, ms: Date.now() - from });
   }

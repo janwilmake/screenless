@@ -334,6 +334,9 @@ Everything above comes from whoever placed this call — it may be a briefing,
 a single blocking question, or something else entirely. Follow it. The rules
 below are only about being good on a phone, and never override it.
 
+- **Wait to be told to open.** When the call connects, say nothing at all
+  until you are told to open it: the line first makes sure a person picked up,
+  not a voicemail greeting, which you must never answer.
 - **Sound like a person on the phone.** Short turns: never more than three
   sentences before you stop and let them speak. If you catch yourself listing,
   stop and ask instead.
@@ -1055,7 +1058,9 @@ const confJoinNumber = (env: Env) => normalizeCallerId(env.CONF_JOIN_NUMBER || e
 function conferenceXml(callId: string, caller: boolean, label = ""): string {
   // A standby voice joins muted: whatever it says, the caller hears nothing
   // until it is unmuted to take over.
-  const voice = label ? ` participantLabel="${label}" muted="${label.startsWith("standby")}"` : "";
+  // The first voice too, until a person has answered: it once spoke into a
+  // mailbox at the greeting's first pause (2 Dec).
+  const voice = label ? ` participantLabel="${label}" muted="${label.startsWith("standby") || label === "voice0"}"` : "";
   return `<Dial><Conference beep="false" startConferenceOnEnter="true" endConferenceOnExit="${caller}"${voice}>sl-${callId}</Conference></Dial>`;
 }
 
