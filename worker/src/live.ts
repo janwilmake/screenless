@@ -681,6 +681,12 @@ export class LiveCall {
     // The caller speaking again cancels a pending hang-up, unless it is more
     // goodbye or a breath the transcriber wrote down ("[inhale]").
     if (role === "user" && this.hangupTimer && !closingWords(this.buf.text)) this.cancelHangup();
+    // A mailbox is told by its first words, not after the whole greeting:
+    // on 2 Dec the test waited out 15 s of it before hanging up.
+    if (role === "user" && this.cfg?.placed && !this.ended && this.isMailbox(this.buf.text)) {
+      void this.flush();
+      return;
+    }
     if (this.flushTimer) clearTimeout(this.flushTimer);
     this.flushTimer = setTimeout(() => void this.flush(), 2500);
   }
