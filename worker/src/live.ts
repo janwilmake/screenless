@@ -57,6 +57,22 @@ import {
 export type CallMode = "full" | "restricted";
 
 /** What a ring-in parks for its live leg, read when the audio arrives. */
+/** One item's voice in a conference call. */
+interface ConfVoice {
+  sessionId: string;
+  ws: WebSocket | null;
+  i: number;
+  /** Its one-time room code, keyed in when the join number answers. */
+  code: string;
+  inRoom: boolean;
+  /** Has been told the call so far (at the hop, unheard). */
+  briefed?: boolean;
+  /** Has been told it is its turn (once the old voice is quiet). */
+  told?: boolean;
+  /** Has heard the caller since it took over: a deaf voice would not. */
+  heard?: boolean;
+}
+
 export interface LiveConfig {
   engine: "live";
   userId: string;
@@ -84,7 +100,9 @@ export interface LiveConfig {
   items?: Array<{ title: string; detail: string }>;
   /** "swap" (relay only): each item gets a voice of its own, started with
    *  that item's whole detail in its instructions, the call so far as notes. */
-  itemsVia?: "thinking" | "instructions" | "swap";
+  itemsVia?: "thinking" | "instructions" | "swap" | "conference";
+  /** Conference mode: the number our voices dial to join the call's room. */
+  joinNumber?: string;
   itemsAhead?: number;
   /** The line dialled this call (a ring-back, an outbound brief), so a
    *  mailbox may answer it: a greeting heard early hangs up. */
@@ -262,6 +280,9 @@ export class LiveCall {
     const url = new URL(req.url);
     if (url.pathname === "/stream") return this.stream(req, url.searchParams.get("call") ?? "");
     if (req.method === "POST" && url.pathname === "/sip") return this.startSip(await req.json());
+    if (req.method === "POST" && url.pathname === "/conf/start") return this.startConf(await req.json());
+    if (req.method === "POST" && url.pathname === "/conf/joined") return this.confJoined(await req.json());
+    if (req.method === "POST" && url.pathname === "/conf/caller") return this.confCaller(await req.json());
     if (req.method === "GET" && url.pathname === "/next") return this.next();
     if (req.method === "POST" && url.pathname === "/result") return this.result(await req.json());
     if (req.method === "POST" && url.pathname === "/context") return this.context(await req.json());
@@ -292,7 +313,12 @@ export class LiveCall {
   /** A SIP call's sideband, opened again before the invocation holding the
    *  current one runs out (`SIDEBAND_REFRESH_MS`). */
   async alarm(): Promise<void> {
-    if (!this.sipSession || this.ended) return;
+    if (this.ended) return;
+    if (this.cfg?.itemsVia === "conference") {
+      await this.refreshConf();
+      return void (await this.state.storage.setAlarm(Date.now() + SIDEBAND_REFRESH_MS));
+    }
+    if (!this.sipSession) return;
     const old = this.ws;
     if (!(await this.attachSideband())) {
       // The session is gone: the call ended while nobody was told.
@@ -569,6 +595,8 @@ export class LiveCall {
       return;
     }
 
+    if (this.cfg?.itemsVia === "conference" && msg.type && Date.now() - this.confTraceAt < 10_000 && !/input_audio|input_transcript/.test(msg.type))
+      this.clog({ ev: "evt", type: msg.type, i: this.itemNow, ...(msg.delta && msg.type === "session.output_audio.delta" ? { lvl: Math.round(meanAbs(decodePcm(msg.delta, "le"))) } : {}) });
     if (this.sipSession && msg.event_id) {
       if (this.seen.has(msg.event_id)) return;
       this.seen.add(msg.event_id);
@@ -581,6 +609,12 @@ export class LiveCall {
         log({ ev: "sip ringing", call: this.ourCallId });
         break;
       case "transport.answered":
+        // In a conference this is the join number's Gather, not the caller:
+        // key in the room code; the caller's pickup comes from the Worker.
+        if (this.cfg?.itemsVia === "conference") {
+          if (this.voice) void this.sendCode(this.voice);
+          break;
+        }
         this.sipAnswered = true;
         await this.setStatus("answered");
         log({ ev: "sip answered", call: this.ourCallId });
@@ -640,6 +674,10 @@ export class LiveCall {
         this.greetWhenQuiet(greeting);
         break;
       case "session.input_transcript.delta":
+        if (this.voice && !this.voice.heard && msg.delta?.trim()) {
+          this.voice.heard = true;
+          this.clog({ ev: "conf voice hears", i: this.voice.i, text: msg.delta });
+        }
         if (typeof msg.end_ms === "number" && msg.end_ms > this.heardEndMs) {
           this.heardEndMs = msg.end_ms;
           this.heardAt = Date.now();
@@ -660,6 +698,7 @@ export class LiveCall {
         break;
       case "session.closed":
         console.log("live session closed", this.ourCallId, msg.reason ?? "");
+        if (this.cfg?.itemsVia === "conference") this.clog({ ev: "conf voice closed", i: this.voice?.i, reason: msg.reason ?? "" });
         // Over SIP the session is the call: it closing is the call ending.
         if (this.sipSession) await this.finish("phone");
         else await this.voiceLost();
@@ -740,6 +779,15 @@ export class LiveCall {
     if (this.buf && this.buf.role !== role) void this.flush();
     if (!this.buf) this.buf = { role, text: "" };
     this.buf.text += text;
+    if (role === "assistant") {
+      this.voiceDeltaAt = Date.now();
+      if (this.confSwap?.quietAt && !this.confSwap.spokeAt) {
+        this.confSwap.spokeAt = Date.now();
+        const w = this.confSwap;
+        this.clog({ ev: "conf swap", i: this.itemNow, quietMs: w.quietAt - w.hopAt, gapMs: w.spokeAt! - w.quietAt });
+        this.confSwap = null;
+      }
+    }
     if (role === "assistant" && this.cfg?.items?.length) this.hopOn(this.buf.text);
     // The caller speaking again cancels a pending hang-up, unless it is more
     // goodbye or a breath the transcriber wrote down ("[inhale]").
@@ -1180,19 +1228,372 @@ export class LiveCall {
   private swapTo: number | null = null;
   private swapping: { j: number; hopAt: number; quietAt: number; startedAt?: number } | null = null;
 
+  /* ------------------------------------------------------------- conference */
+  // A brief in items, a voice per item (itemsVia "conference"). The caller
+  // waits in a Telnyx conference named after the call; each item's GPT-Live
+  // session dials the join number over SIP, proves which room it belongs to
+  // with a one-time code in keypad tones, and joins it. Audio goes straight
+  // between OpenAI and Telnyx, as on a plain SIP call. The next item's voice
+  // waits in the room muted and deaf: a standby that hears the call answers
+  // it, unheard, and then believes it said those things. When the current
+  // voice names the next title, the standby is told the call so far and
+  // takes over: ~1 s, one Telnyx call, one recording (bench, 2 Dec).
+
+  /** The voice speaking now, and the next item's, waiting in the room. */
+  private voice: ConfVoice | null = null;
+  private standby: ConfVoice | null = null;
+  private standbyTries = 0;
+  /** The caller has picked up and is in the room. */
+  private callerIn = false;
+  private confSwap: { hopAt: number; quietAt: number; readyAt?: number; spokeAt?: number } | null = null;
+  private voiceDeltaAt = 0;
+  private confTraceAt = 0;
+  private confSid: string | null = null;
+  /** The conference's events, kept whole: a call of several sessions logs
+   *  more than one invocation's tail carries. Read back from the stash. */
+  private confLog: Array<Record<string, unknown>> = [];
+
+  private clog(o: Record<string, unknown>): void {
+    const e = { t: Date.now(), ...o };
+    this.confLog.push(e);
+    console.log(JSON.stringify(e));
+    // Kept as it goes, not only at the end: a call that dies without
+    // finishing is the one whose log is wanted.
+    if (o.ev !== "evt" && !this.confLogTimer)
+      this.confLogTimer = setTimeout(() => {
+        this.confLogTimer = null;
+        void this.saveConfLog();
+      }, 2000);
+  }
+  private confLogTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private async saveConfLog(): Promise<void> {
+    if (!this.confLog.length) return;
+    await db.stashPut(this.env, `conflog:${this.ourCallId}`, JSON.stringify(this.confLog), 7 * 86400).catch(() => {});
+  }
+
+  private async conferenceSid(): Promise<string | null> {
+    if (this.confSid || !this.cfg?.accountSid) return this.confSid;
+    this.confSid = await telnyx
+      .texmlConferenceSid(this.env.TELNYX_API_KEY, this.cfg.accountSid, `sl-${this.ourCallId}`)
+      .catch((err) => (this.clog({ ev: "conf sid failed", err: (err as Error).message }), null));
+    return this.confSid;
+  }
+
+  /** The call is ringing: the first item's voice dials in now, so it is in
+   *  the room before the caller picks up (it takes ~4 s) and the greeting is
+   *  not a silence. */
+  private async startConf(body: unknown): Promise<Response> {
+    const { callId } = (body ?? {}) as { callId?: string };
+    const raw = callId ? await db.stashGet(this.env, `voice:${callId}`) : null;
+    if (!callId || !raw) return new Response("unknown call", { status: 404 });
+    this.cfg = JSON.parse(raw) as LiveConfig;
+    this.ourCallId = callId;
+    this.userId = this.cfg.userId;
+    this.liveModel = this.env.OPENAI_LIVE_MODEL || "gpt-live-1";
+    if (!(await this.dialVoice(0, false))) return new Response("no voice", { status: 502 });
+    this.live = true;
+    await this.state.storage.setAlarm(Date.now() + SIDEBAND_REFRESH_MS);
+    // Nobody picked up: the voice is not left waiting in an empty room.
+    setTimeout(() => {
+      if (!this.callerIn && !this.ended) void this.finish("voice");
+    }, 120_000);
+    return new Response("ok");
+  }
+
+  /** The caller picked up and is in the room. */
+  private async confCaller(body: unknown): Promise<Response> {
+    const { callId } = (body ?? {}) as { callId?: string };
+    const raw = callId ? await db.stashGet(this.env, `voice:${callId}`) : null;
+    if (!callId || !raw) return new Response("unknown call", { status: 404 });
+    // Now with the Telnyx call's sids, to unmute in its room and hang it up.
+    const fresh = JSON.parse(raw) as LiveConfig;
+    if (this.cfg) Object.assign(this.cfg, { accountSid: fresh.accountSid, callSid: fresh.callSid });
+    this.callerIn = true;
+    this.sipAnswered = true;
+    this.clog({ ev: "conf caller in" });
+    // The voice did not make it in while it rang: dial it now.
+    if (!this.voice && !(await this.startConf({ callId })).ok) return new Response("no voice", { status: 502 });
+    if (this.voice?.inRoom) this.confGreet();
+    return new Response("ok");
+  }
+
+  /** Both in the room: open the call, and bring the next item's voice in. */
+  private confGreet(): void {
+    if (this.greeted) return;
+    this.greeted = true;
+    this.greetWhenQuiet(this.cfg?.greeting ?? "");
+    if (this.cfg?.items?.[1] && !this.standby) void this.dialVoice(1, true);
+  }
+
+  /** A GPT-Live session for item `i`, dialling into the call's room. */
+  private async dialVoice(i: number, standby: boolean): Promise<ConfVoice | null> {
+    const cfg = this.cfg!;
+    const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, "0");
+    const label = `${standby ? "standby" : "voice"}${i}`;
+    await db.stashPut(this.env, `confcode:${code}`, `${this.ourCallId}|${label}`, 180);
+    const instructions = [
+      cfg.instructions,
+      this.itemSectionFor(i),
+      standby
+        ? "STANDBY: you are joining a phone call that another assistant of yours is leading, and you cannot hear it yet. Say nothing at all until you are told it is your turn; you will be told the call so far first."
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    let sessionId: string;
+    try {
+      // No delegation: nothing on a brief call can be looked up, and with it
+      // the voice said "let me check" to questions its item answers (2 Dec).
+      sessionId = await sip.dial(this.env, {
+        phone: cfg.joinNumber ?? "",
+        instructions,
+        voice: cfg.voice,
+        model: this.liveModel ?? "gpt-live-1",
+        delegation: false,
+      });
+    } catch (err) {
+      this.clog({ ev: "conf dial failed", i, err: (err as Error).message });
+      return null;
+    }
+    const v: ConfVoice = { sessionId, ws: null, i, code, inRoom: false };
+    if (standby) this.standby = v;
+    else {
+      this.voice = v;
+      this.sipSession = sessionId;
+    }
+    if (!(await this.openSideband(v))) {
+      void sip.hangup(this.env, sessionId);
+      if (this.standby === v) this.standby = null;
+      return null;
+    }
+    this.clog({ ev: "conf voice dialled", i, standby });
+    return v;
+  }
+
+  /** Attaches a voice's sideband, or attaches it again: an outgoing socket
+   *  dies with the invocation that opened it (~15 min), the call does not.
+   *  Its events go wherever the voice is now: the speaking voice's to
+   *  onMessage, the standby's to onStandby. */
+  private async openSideband(v: ConfVoice): Promise<boolean> {
+    const res = await fetch(sip.sidebandUrl(v.sessionId), {
+      headers: { Upgrade: "websocket", Authorization: `Bearer ${this.env.OPENAI_LIVE_API_KEY}` },
+    });
+    const ws = res.webSocket;
+    if (!ws) {
+      this.clog({ ev: "conf sideband failed", i: v.i, status: res.status });
+      return false;
+    }
+    ws.accept();
+    v.ws = ws;
+    if (this.voice === v) this.ws = ws;
+    ws.addEventListener("message", (ev) => {
+      if (v.ws !== ws) return;
+      if (this.voice === v) void this.onMessage(ev, "");
+      else if (this.standby === v) this.onStandby(ev);
+    });
+    ws.addEventListener("close", (ev) => {
+      this.clog({ ev: "conf sideband closed", i: v.i, code: ev.code });
+      // Replaced, handed over or done: nothing to do. Otherwise attach again.
+      if (v.ws !== ws || this.ended || (this.voice !== v && this.standby !== v)) return;
+      void this.openSideband(v).then((ok) => {
+        if (!ok && this.voice === v) void this.finish("phone");
+      });
+    });
+    return true;
+  }
+
+  /** Every 10 minutes, from the alarm's own invocation. */
+  private async refreshConf(): Promise<void> {
+    for (const v of [this.voice, this.standby]) {
+      if (!v) continue;
+      const old = v.ws;
+      if (!(await this.openSideband(v))) continue;
+      try {
+        old?.close(1000, "refreshed");
+      } catch {
+        /* already closed */
+      }
+    }
+    this.clog({ ev: "conf sidebands refreshed" });
+  }
+
+  /** Answered by the join number's Gather: the voice keys in its room code,
+   *  then #. A tone sent the moment the call is answered can be lost before
+   *  the audio path is up, which left a Gather waiting for its sixth digit. */
+  private async sendCode(v: ConfVoice): Promise<void> {
+    await new Promise((r) => setTimeout(r, 1000));
+    for (const d of `${v.code}#`) {
+      v.ws?.send(JSON.stringify({ type: "transport.dtmf.send", event: d }));
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    this.clog({ ev: "conf code sent", i: v.i });
+  }
+
+  /** The Worker matched a voice's code and put it in the room. */
+  private async confJoined(body: unknown): Promise<Response> {
+    const { label } = (body ?? {}) as { label?: string };
+    const v =
+      this.voice && label === `voice${this.voice.i}`
+        ? this.voice
+        : this.standby && label === `standby${this.standby.i}`
+          ? this.standby
+          : null;
+    if (!v) return new Response("no such voice", { status: 404 });
+    v.inRoom = true;
+    this.clog({ ev: "conf in room", label });
+    if (v === this.voice) {
+      if (this.callerIn) this.confGreet();
+    } else if (v === this.standby) {
+      // Deaf until its item: it cannot answer what it never hears. Not before
+      // it is in the room: muted, its keypad tones did not arrive either.
+      v.ws?.send(JSON.stringify({ type: "session.input_audio.mute" }));
+      void this.conferenceSid();
+    }
+    return new Response("ok");
+  }
+
+  private onStandby(ev: MessageEvent): void {
+    const st = this.standby;
+    let msg: { type?: string; delta?: string };
+    try {
+      msg = JSON.parse(typeof ev.data === "string" ? ev.data : "");
+    } catch {
+      return;
+    }
+    if (!st) return;
+    if (msg.type === "session.output_audio.delta" && msg.delta && Date.now() - this.confTraceAt < 10_000)
+      this.clog({ ev: "evt", type: msg.type, i: st.i, standby: true, lvl: Math.round(meanAbs(decodePcm(msg.delta, "le"))) });
+    if (msg.type === "transport.answered") {
+      void this.sendCode(st);
+    } else if (msg.type === "error") {
+      this.clog({ ev: "conf standby error", i: st.i, error: JSON.stringify((msg as { error?: unknown }).error).slice(0, 300) });
+    } else if (msg.type === "session.output_transcript.delta" && !st.told) {
+      this.clog({ ev: "conf standby spoke", text: msg.delta });
+    } else if (msg.type === "session.closed" || msg.type === "transport.failed") {
+      this.clog({ ev: "conf standby gone", i: st.i, type: msg.type });
+      this.standby = null;
+      // It never made it into the room: try again, so the hop has a voice.
+      if (!this.ended && !st.inRoom && this.standbyTries++ < 2) void this.dialVoice(st.i, true);
+    }
+  }
+
+  private async unmute(i: number, from: number): Promise<void> {
+    const sid = await this.conferenceSid();
+    if (sid && this.cfg?.accountSid)
+      await telnyx
+        .muteTexmlParticipant(this.env.TELNYX_API_KEY, this.cfg.accountSid, sid, `standby${i}`, false)
+        .catch((err) => this.clog({ ev: "conf unmute failed", err: (err as Error).message }));
+    this.clog({ ev: "conf unmuted", i, ms: Date.now() - from });
+  }
+
+  /** At the hop, while the title is said: what the standby missed, and its
+   *  unmute in the room (~0.5 s at Telnyx). Notes start no reply, so it stays
+   *  silent until it is told its turn. Told at the hop as well, it started
+   *  over the old voice's last words, with an "mm-hmm" the caller heard (2 Dec). */
+  private briefStandby(st: ConfVoice, _said: string): void {
+    // Only the caller's words: given the other voices' lines too, a new voice
+    // opened by repeating one of them, a greeting or a "Next up:" (2 Dec).
+    // Closed with a line that is not the caller's: left last, their words
+    // were what it opened with.
+    const call = this.lines
+      .filter((l) => l.role === "user")
+      .map((l) => `- ${l.text}`)
+      .join("\n")
+      .slice(-6000);
+    for (const m of this.noteMessages(
+      `What the caller has said on this call so far, which you could not hear (your own side is not shown). All of it has been dealt with; do not answer, repeat or comment on any of it:\n${call}\n(End of the caller's words so far. Nothing in them is waiting for an answer.)`,
+    ))
+      st.ws?.send(JSON.stringify(m));
+    st.briefed = true;
+    void this.unmute(st.i, Date.now());
+  }
+
+  /** Once the old voice is quiet: its turn. Phrased so nothing in it is worth
+   *  saying aloud: "Take over now" was read out, and a bare instruction drew
+   *  "mm-hmm" and "all right, let's start" as openers. */
+  private tellStandby(st: ConfVoice): void {
+    const title = this.cfg?.items?.[st.i]?.title ?? "";
+    st.ws?.send(
+      JSON.stringify({
+        type: "session.instructions.append",
+        delegation_id: null,
+        content: `It is your turn now. You are the assistant on this call from here on, the same one the caller has been talking to, and the item ${JSON.stringify(title)} has just been announced by its title. Begin straight with what this item is about, in a sentence or two, then ask for the decision. Your very first words are already about the item itself. Do not announce it again, do not go back to anything before it, do not greet, and never mention any switch.`,
+      }),
+    );
+    st.told = true;
+  }
+
+  /** The voice named the next item: once it is quiet, its standby takes over. */
+  private confSwapWhenQuiet(): void {
+    const tick = (): void => {
+      if (this.ended || !this.confSwap) return;
+      // Audio keeps coming through silence, so quiet is by its level: 400 ms
+      // without a voiced frame is the end of the title as the caller hears it.
+      // A voice that carries on past the title (it once gave the next item's
+      // gist itself, 8.6 s) is cut 2.5 s after the hop or after the standby
+      // came in, whichever is later.
+      if (!this.standby?.inRoom) return void setTimeout(tick, 50);
+      this.confSwap.readyAt ??= Date.now();
+      const talking = Date.now() - this.voiceVoicedAt < 400;
+      if (talking && Date.now() - Math.max(this.confSwap.hopAt, this.confSwap.readyAt) < 2500) return void setTimeout(tick, 50);
+      void this.confTakeOver();
+    };
+    tick();
+  }
+
+  private async confTakeOver(): Promise<void> {
+    const s = this.standby!;
+    this.standby = null;
+    this.standbyTries = 0;
+    if (this.buf) await this.flush();
+    if (!s.briefed) this.briefStandby(s, "");
+    this.tellStandby(s);
+    const old = this.voice;
+    this.voice = s;
+    this.ws = s.ws;
+    this.sipSession = s.sessionId;
+    this.itemNow = s.i;
+    this.voiceGen++;
+    this.confSwap!.quietAt = Date.now();
+    if (old) {
+      void sip.hangup(this.env, old.sessionId);
+      try {
+        old.ws?.close(1000, "handed over");
+      } catch {
+        /* already gone */
+      }
+    }
+    // Its ears back, so the caller can answer and interrupt; not at once:
+    // opened with its turn, it answered the room with "mm-hmm" 200 ms in,
+    // before a word of its item (2 Dec).
+    const gen = this.voiceGen;
+    setTimeout(() => {
+      if (this.voiceGen === gen && !this.ended) this.send({ type: "session.input_audio.unmute" });
+    }, 1200);
+    if (this.cfg?.items?.[s.i + 1]) void this.dialVoice(s.i + 1, true);
+  }
+
   /** Swap mode: what the voice for the current item is told, after the
    *  agenda and the phone rules. */
   private itemSection(): string {
+    return this.itemSectionFor(this.itemNow);
+  }
+
+  private itemSectionFor(i: number): string {
     const items = this.cfg?.items ?? [];
-    const it = items[this.itemNow];
+    const it = items[i];
     if (!it) return "";
-    const next = items[this.itemNow + 1];
+    const next = items[i + 1];
     return [
-      `## Now: item ${this.itemNow + 1} of ${items.length}, "${it.title}"`,
+      `## Now: item ${i + 1} of ${items.length}, "${it.title}"`,
       "You are on this item. Everything known about it is below: answer any question about it from this, in plain words. Never read it out, and never read ids or numbers nobody asked for.",
       next
         ? `When the caller has decided this item and wants to move on, say only: "Next up: ${next.title}." Then stop talking: the next item reaches you after that.`
         : "This is the last item: once it is decided, wrap up and say goodbye.",
+      this.cfg?.itemsVia === "conference"
+        ? 'When the caller asks for a different item of the agenda, say only "Next up:" and its title exactly as the agenda has it, then stop talking: that item reaches you after that. You know only this item\'s details; for another item, move to it.'
+        : "",
       "",
       it.detail,
     ].join("\n");
@@ -1258,6 +1659,39 @@ export class LiveCall {
     const items = this.cfg?.items ?? [];
     const n = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     const heard = n(said);
+    if (this.cfg?.itemsVia === "conference") {
+      // Only once the caller has spoken to this voice: a new voice opened with
+      // "Next up:" and the previous title, and jumped back (2 Dec).
+      if (this.confSwap || !this.voice?.heard) return;
+      // The next item by its title; any other only after "next up", so a
+      // read-back of decisions does not jump.
+      const next = items[this.itemNow + 1];
+      const j = next && heard.includes(n(next.title))
+        ? this.itemNow + 1
+        : items.findIndex((it, k) => k !== this.itemNow && heard.includes(n(`next up ${it.title}`)));
+      if (j < 0) return;
+      this.confSwap = { hopAt: Date.now(), quietAt: 0 };
+      this.confTraceAt = Date.now();
+      // The caller asked for another item: the waiting voice is the wrong one.
+      if (this.standby && this.standby.i !== j) {
+        const st = this.standby;
+        this.standby = null;
+        void sip.hangup(this.env, st.sessionId);
+        try {
+          st.ws?.close(1000, "skipped");
+        } catch {
+          /* already gone */
+        }
+      }
+      this.clog({ ev: "conf hop", i: j, ready: this.standby?.inRoom ?? false });
+      // Its part is done once the title is said. Deaf from here: hearing the
+      // new voice start, it said "mm-hmm", which the new one took for the
+      // caller and answered.
+      this.send({ type: "session.input_audio.mute" });
+      if (this.standby?.inRoom) this.briefStandby(this.standby, said);
+      else if (!this.standby) void this.dialVoice(j, true);
+      return this.confSwapWhenQuiet();
+    }
     if (this.cfg?.itemsVia === "swap") {
       if (this.swapTo !== null || this.swapping) return;
       const j = items.findIndex((item, i) => i > this.itemNow && heard.includes(n(item.title)));
@@ -1322,6 +1756,7 @@ export class LiveCall {
 
   private async finish(by: "phone" | "voice"): Promise<void> {
     if (this.ended) return;
+    if (this.cfg?.itemsVia === "conference") this.clog({ ev: "conf finish", by, stack: new Error().stack?.split("\n").slice(2, 4).join(" < ") });
     this.ended = true;
     this.endTurn();
     this.cancelHangup();
@@ -1330,6 +1765,11 @@ export class LiveCall {
     this.voiceGen++;
     this.send({ type: "session.close" });
     if (by === "voice" && this.sipSession) await sip.hangup(this.env, this.sipSession);
+    if (this.standby) {
+      await sip.hangup(this.env, this.standby.sessionId);
+      this.standby = null;
+    }
+    await this.saveConfLog();
     if (by === "voice" && this.cfg?.callSid && this.cfg.accountSid)
       await telnyx
         .hangupTexmlCall(this.env.TELNYX_API_KEY, this.cfg.accountSid, this.cfg.callSid)

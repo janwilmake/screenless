@@ -84,7 +84,7 @@ export async function ensureTrunk(env: Env, profileId: string): Promise<unknown>
  */
 export async function dial(
   env: Env,
-  o: { phone: string; instructions: string; voice: string; model: string },
+  o: { phone: string; instructions: string; voice: string; model: string; delegation?: boolean },
 ): Promise<string> {
   const { username, password } = await trunkCredentials(env);
   const res = await fetch("https://api.openai.com/v1/live/sessions", {
@@ -95,7 +95,7 @@ export async function dial(
         model: o.model,
         instructions: o.instructions,
         audio: { output: { voice: o.voice } },
-        delegation: { type: "client" },
+        ...(o.delegation === false ? {} : { delegation: { type: "client" } }),
       },
       transport: {
         type: "sip",

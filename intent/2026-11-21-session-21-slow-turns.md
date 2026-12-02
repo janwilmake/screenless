@@ -342,8 +342,68 @@ there, its `prep-meeting` plugs into screenless prep when present.
   in a diff, two months free, legal's ask); it declined "what does the
   code change the step to", saying it cannot check during the call. One
   recording of the whole call.
+- 2 Dec: Jan: "hmmmm are u sure sip directly cant swap? look online 1.6
+  vs 0.87 is a huge diff". OpenAI's docs: a SIP session cannot be moved
+  to another session, dials E.164 only, no handoff; Telnyx has bridges
+  and conferences. So the swap moves to Telnyx: the caller sits in a
+  TeXML conference and each item's voice dials our own number over SIP
+  and joins; the next one waits in the room. Jan: "i love it. lets
+  experiment and fin the best ux". Built as transport "conference" on
+  the bench (one Telnyx call, one recording). Findings, three 26k items:
+  a standby told in its prompt to stay silent talks anyway ("Just
+  pulling up the next item", "Hang on") and the caller heard it, so it
+  joins Telnyx-muted; muted, it still answers everything it hears, which
+  stays in its context as said. Over SIP the sideband reflects
+  output_audio deltas, but they keep coming through silence: quiet is
+  by level. A standby that starts on hearing its title is as slow as the
+  relay swap (~1.5 s, it needs end-of-turn first); best was a standby
+  with its input muted (session.input_audio.mute) until its item, then
+  told to take over the moment the title's text arrives (~0.4 s before
+  its audio ends) with the call so far as thinking, and unmuted in the
+  room at once: 0.8-1.15 s gap in three of four switches, no chatter,
+  every planted fact right including the code question the relay voice
+  declined. But from the recordings, ordinary replies in the conference
+  took ~2.2 s (median) against ~1.6 s on plain SIP with the same
+  analyser: being measured without items before deciding. Without items,
+  same prompt and script, alternating: conference medians 2.5 and 2.7 s,
+  plain SIP 2.6 s and one call with turns missed (4-6 s). Plain SIP gave
+  1.6 s in the run before: the bench varies by ~1 s between identical
+  calls, so the conference costs at most a few tenths, not 0.6 s. The
+  ear on a real phone is the next measure.
+- 2 Dec: Jan, on "can we do very long calls with many items that each
+  need a lot of context": "yes" to (1) reconnecting each voice's
+  sideband every 10 minutes and on a drop, (2) a real join number with
+  room matching, (3) items in `--brief-file`, then a real call with
+  hyre-11's 75k brief in items. Built: each voice keys a one-time
+  6-digit room code in DTMF into our own line's Gather (no second
+  number to buy; concurrent calls cannot cross); the first voice dials
+  in while the phone rings, so the greeting comes on pickup; `## `
+  headings in `--brief-file` are items (up to 40k chars each, 30 items,
+  text above the first heading shared, 8k), which makes the call a
+  conference. First real call (17 items, 7 min): switches 0.1-1.5 s,
+  but Jan: "it lags a bit sometimes... sometimes 2 voices were on at
+  the same time... i heard 1 voice talk and the other say 'uh huh'...
+  the second voice takes over with 'all right, lets start'... not super
+  smooth". Causes: the voice handed questions its item answered to
+  client delegation ("let me check", then "can't during this call"),
+  so delegation is off for these voices; the standby was told its turn
+  at the hop and started over the old voice, so it is now only briefed
+  and unmuted then, told once the old voice is quiet, and the old voice
+  is cut 2.5 s after the hop (it once gave the next item itself for
+  8.6 s); the new voice answered the room with "mm-hmm" 200 ms into its
+  turn, so it hears only after 1.2 s; it opened by repeating lines from
+  the call so far ("Hi, I have three decisions", "Next up: <previous
+  title>", the caller's last words), so it gets only the caller's
+  words, closed by a line that is not theirs, and an instruction with
+  nothing quotable in it (a list of fillers not to say primed "let's
+  start"). The caller may also jump: "Next up:" and any title moves
+  there, once the caller has spoken to that voice (a new voice's
+  "Next up: <previous title>" jumped back on the bench). Second real
+  call, Jan: "sounds good. lot betta!"
 
-Open: OpenAI's answer on EU residency and inbound SIP; the agenda test in a
+Open: a voice per item past 15 minutes (the sideband refresh is built,
+not yet heard on a long call); the last voice's read-back with only the
+caller's words to go on. OpenAI's answer on EU residency and inbound SIP; the agenda test in a
 real meeting with the EU Recall key; whether SIP
 straight from Telnyx to OpenAI cuts the ~0.55 s phone path; standby seen
 working in a meeting. Whether GPT-Live keeps quiet on an unwatched ring-in the way

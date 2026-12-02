@@ -207,6 +207,25 @@ export function initiateTexmlCall(
   );
 }
 
+/** The sid of a TeXML conference in progress, by its name. */
+export async function texmlConferenceSid(apiKey: string, accountSid: string, name: string): Promise<string | null> {
+  const q = new URLSearchParams({ FriendlyName: name, Status: "in-progress" });
+  const res = await fetch(`${BASE}/texml/Accounts/${accountSid}/Conferences?${q}`, { headers: { Authorization: `Bearer ${apiKey}` } });
+  if (!res.ok) throw new TelnyxError(res.status, "conferences", await res.text());
+  const body = (await res.json()) as { conferences?: Array<{ sid: string; friendly_name?: string }> };
+  return body.conferences?.find((c) => c.friendly_name === name)?.sid ?? body.conferences?.[0]?.sid ?? null;
+}
+
+/** Mutes or unmutes a conference participant, by its call sid or label. */
+export async function muteTexmlParticipant(apiKey: string, accountSid: string, conferenceSid: string, who: string, muted: boolean) {
+  const res = await fetch(`${BASE}/texml/Accounts/${accountSid}/Conferences/${conferenceSid}/Participants/${encodeURIComponent(who)}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ Muted: String(muted) }),
+  });
+  if (!res.ok) throw new TelnyxError(res.status, "participant", await res.text());
+}
+
 /** Records an answered TeXML call, both sides on their own channel. */
 export async function startTexmlRecording(apiKey: string, accountSid: string, callSid: string, callback: string) {
   const res = await fetch(`${BASE}/texml/Accounts/${accountSid}/Calls/${callSid}/Recordings.json`, {

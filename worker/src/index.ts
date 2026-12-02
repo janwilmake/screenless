@@ -100,6 +100,10 @@ export interface Env {
   /** A number on the Telnyx account that is not the line itself, used as the
    *  caller id of /admin/test-ring. */
   TEST_CALLER_NUMBER: string;
+  /** The number a conference call's voices dial to join its room. Defaults
+   *  to our own line: a call from it to itself is only ever a voice, and
+   *  even so gets in only with a room code. */
+  CONF_JOIN_NUMBER?: string;
   /** Verified numbers a test ring may ring in as, comma-separated. */
   TEST_RING_AS: string;
 }
@@ -481,8 +485,9 @@ async function startCall(
     items?: LiveConfig["items"];
     itemsVia?: LiveConfig["itemsVia"];
     itemsAhead?: number;
-    /** Overrides LIVE_OUTBOUND, for the bench. */
-    transport?: "sip" | "relay";
+    /** Overrides LIVE_OUTBOUND, for the bench. "conference": the caller
+     *  in a Telnyx room, a voice per item dialling in over SIP (experiment). */
+    transport?: "sip" | "relay" | "conference";
   } = {},
 ): Promise<{ ok: true; callId: string } | { ok: false; status: number; error: string }> {
   if (!env.TELNYX_TEXML_APP_ID)
@@ -506,6 +511,11 @@ async function startCall(
       instructionsFor(prompt) +
       (opts.reference?.trim()
         ? `\n\n## Reference\nBackground from whoever placed this call, to explain an item properly when the caller asks what it is about. Never read it out, and never read its ids or numbers aloud.\n\n${opts.reference.trim()}`
+        : "") +
+      // A voice per item knows only its own item's detail: the agenda is
+      // what lets the first say how many there are, and each where it is.
+      (opts.items?.length && opts.transport === "conference"
+        ? `\n\n## Agenda\nThe items of this call, in this order:\n${opts.items.map((it, k) => `${k + 1}. ${it.title}`).join("\n")}`
         : ""),
     greeting: "",
     opening:
@@ -516,6 +526,7 @@ async function startCall(
     // Over SIP no Telnyx detection runs, so the brief listens for a mailbox.
     placed: true,
     ...(opts.items?.length ? { items: opts.items, itemsVia: opts.itemsVia, itemsAhead: opts.itemsAhead } : {}),
+    ...(opts.transport === "conference" ? { itemsVia: "conference" as const, joinNumber: confJoinNumber(env) } : {}),
   };
   await db.stashPut(env, `voice:${callId}`, JSON.stringify(cfg), 7200);
 
@@ -574,6 +585,13 @@ async function startCall(
     await db.deleteCall(env, callId);
     return { ok: false, status: 502, error: `failed to place call: ${(err as Error).message}` };
   }
+
+  // While it rings, the first item's voice dials into the room. Failing here
+  // costs nothing: the pickup dials it instead.
+  if (cfg.itemsVia === "conference")
+    await env.LIVE.get(env.LIVE.idFromName(callId))
+      .fetch("https://live/conf/start", { method: "POST", body: JSON.stringify({ callId }) })
+      .catch((err) => console.error("conf start failed", callId, (err as Error).message));
 
   return { ok: true, callId };
 }
@@ -722,6 +740,19 @@ async function answerInbound(req: Request, env: Env, origin: string, ctx: Execut
 
   const params = await inboundBody(req);
   const callerId = normalizeCallerId(params.From ?? params.from ?? "");
+  // A conference call's voice dialling in through our trunk. Which room it
+  // belongs to is not in the call (OpenAI dials E.164, no headers), and the
+  // caller id proves nothing: it keys in a one-time code the Worker gave it.
+  const join = confJoinNumber(env);
+  if (
+    join &&
+    normalizeCallerId(params.To ?? "") === join &&
+    callerId === normalizeCallerId(env.TELNYX_FROM_NUMBER) &&
+    !(await db.stashGet(env, `benchanswer:${join}`))
+  ) {
+    const action = `${origin}/texml/conf-join?${new URL(req.url).searchParams}`.replace(/&/g, "&amp;");
+    return xml(`<Gather input="dtmf" finishOnKey="#" timeout="8" action="${action}" method="POST"></Gather><Hangup/>`);
+  }
   // The bench's outbound call reaching the test number: it answers with the
   // script and records both sides, so a reply can be timed as heard.
   if (env.TEST_RING_SECRET && env.TEST_CALLER_NUMBER && normalizeCallerId(params.To ?? "") === env.TEST_CALLER_NUMBER) {
@@ -985,6 +1016,40 @@ async function ringInXml(
   return xml(await liveStreamXml(env, callId));
 }
 
+/** A voice's room code, keyed in at the join number: into its call's room,
+ *  once. The code lives three minutes and is deleted on use. */
+async function confJoin(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  if (!(await inboundToken(req, env))) return fail(403, "bad webhook token");
+  const got = String((await inboundBody(req)).Digits ?? "");
+  // The last six: a stray tone before the code does not lock a voice out.
+  const digits = got.replace(/\D/g, "").slice(-6);
+  const room = digits.length === 6 ? await db.stashGet(env, `confcode:${digits}`) : null;
+  if (!room) {
+    console.error(JSON.stringify({ ev: "conf join refused", digits: got.length }));
+    return xml("<Hangup/>");
+  }
+  await db.stashDelete(env, `confcode:${digits}`);
+  const [callId, label] = room.split("|");
+  // Told once Telnyx has had a moment to put it in the room.
+  ctx.waitUntil(
+    new Promise((r) => setTimeout(r, 300)).then(() =>
+      env.LIVE.get(env.LIVE.idFromName(callId)).fetch("https://live/conf/joined", { method: "POST", body: JSON.stringify({ label }) }),
+    ),
+  );
+  return xml(conferenceXml(callId, false, label));
+}
+
+const confJoinNumber = (env: Env) => normalizeCallerId(env.CONF_JOIN_NUMBER || env.TELNYX_FROM_NUMBER || "");
+
+/** A call's Telnyx room, in conference mode. The caller's leg ends it
+ *  on leaving; a voice's does not, since voices hand over mid-call. */
+function conferenceXml(callId: string, caller: boolean, label = ""): string {
+  // A standby voice joins muted: whatever it says, the caller hears nothing
+  // until it is unmuted to take over.
+  const voice = label ? ` participantLabel="${label}" muted="${label.startsWith("standby")}"` : "";
+  return `<Dial><Conference beep="false" startConferenceOnEnter="true" endConferenceOnExit="${caller}"${voice}>sl-${callId}</Conference></Dial>`;
+}
+
 /** The TeXML that streams a live call's audio both ways to the LiveCall
  *  Durable Object, which relays it to GPT-Live. L16 at 16 kHz: wideband,
  *  linear, the best Telnyx streams, so WhatsApp and HD-voice callers keep
@@ -1065,6 +1130,15 @@ async function answerBrief(req: Request, env: Env, callId: string): Promise<Resp
   if (rec && rec.status !== "completed" && rec.status !== "failed") {
     rec.status = "answered";
     await saveCall(env, callId, rec);
+  }
+  if (cfg.itemsVia === "conference") {
+    // Into the call's room, where the first item's voice is waiting.
+    const r = await env.LIVE.get(env.LIVE.idFromName(callId)).fetch("https://live/conf/caller", {
+      method: "POST",
+      body: JSON.stringify({ callId }),
+    });
+    if (!r.ok) return sayHangup("Sorry, the assistant could not join. Goodbye.");
+    return xml(conferenceXml(callId, true));
   }
   return xml(await liveStreamXml(env, callId));
 }
@@ -1721,7 +1795,7 @@ async function testRing(req: Request, env: Env, origin: string): Promise<Respons
     record?: boolean;
     /** Call the test number instead, over this path; it answers with the
      *  script and is recorded. Measures an outbound call end to end. */
-    outbound?: "sip" | "relay";
+    outbound?: "sip" | "relay" | "conference";
   };
   if (!Array.isArray(script) || !script.length) return fail(400, "script required");
   const allowed = (env.TEST_RING_AS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
@@ -1856,6 +1930,7 @@ export default {
        */
       // Inbound: someone ringing the number back. Telnyx has been seen to use
       // either verb for a voice_url, so accept both.
+      if (path === "/texml/conf-join" && method === "POST") return await confJoin(req, env, ctx);
       if (path === "/texml/inbound" && (method === "POST" || method === "GET"))
         return await answerInbound(req, env, origin, ctx);
       const ringBackMatch = path.match(/^\/texml\/ring-back\/([\w-]+)$/);
@@ -1907,6 +1982,9 @@ export default {
           const p = await inboundBody(req);
           const rec = String(p.RecordingUrl ?? p.recording_url ?? "");
           if (rec) console.log(JSON.stringify({ ev: "test recording", url: rec, secs: p.RecordingDuration ?? null }));
+          // Also kept for the bench to fetch: the callback often lands after
+          // the log tail has stopped.
+          if (rec) await db.stashPut(env, "testrec:latest", rec, 3600);
         }
         return json({ ok: true });
       }
