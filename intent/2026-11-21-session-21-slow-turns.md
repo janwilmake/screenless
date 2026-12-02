@@ -400,6 +400,11 @@ there, its `prep-meeting` plugs into screenless prep when present.
   there, once the caller has spoken to that voice (a new voice's
   "Next up: <previous title>" jumped back on the bench). Second real
   call, Jan: "sounds good. lot betta!"
+- 2 Dec: Jan: "does the screenless skill properly share how long briefs
+  may/should be and how they can be split up into items properly?" No:
+  only `screenless call --help` did. call-when-afk now carries the limits
+  and how to write an item, and triggers on any decision call with a
+  brief, since hyre-11 phoned Jan without being away.
 
 Open: a voice per item past 15 minutes (the sideband refresh is built,
 not yet heard on a long call); the last voice's read-back with only the
