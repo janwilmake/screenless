@@ -477,6 +477,10 @@ async function startCall(
     detectVoicemail?: boolean;
     /** Background the voice explains from (`LiveConfig.reference`). */
     reference?: string;
+    /** A brief in parts (`LiveConfig.items`), under test. */
+    items?: LiveConfig["items"];
+    itemsVia?: LiveConfig["itemsVia"];
+    itemsAhead?: number;
     /** Overrides LIVE_OUTBOUND, for the bench. */
     transport?: "sip" | "relay";
   } = {},
@@ -511,6 +515,7 @@ async function startCall(
     callSid: "",
     // Over SIP no Telnyx detection runs, so the brief listens for a mailbox.
     placed: true,
+    ...(opts.items?.length ? { items: opts.items, itemsVia: opts.itemsVia, itemsAhead: opts.itemsAhead } : {}),
   };
   await db.stashPut(env, `voice:${callId}`, JSON.stringify(cfg), 7200);
 
@@ -969,6 +974,7 @@ async function ringInXml(
     instructions: test
       ? ((await db.stashGet(env, `testinstr:${env.TEST_CALLER_NUMBER}`)) || INBOUND_QUIET_INSTRUCTIONS) + (await testPadding(env))
       : INBOUND_QUIET_INSTRUCTIONS,
+    ...(test && (await db.stashGet(env, `testref:${env.TEST_CALLER_NUMBER}`)) ? { reference: (await db.stashGet(env, `testref:${env.TEST_CALLER_NUMBER}`))! } : {}),
     greeting: "",
     voice: env.OPENAI_VOICE,
     accountSid: o.params.AccountSid ?? "",
@@ -1081,6 +1087,8 @@ async function sweepStaleInbound(env: Env): Promise<number> {
  *  which GPT-Live caps at 16,384 tokens: with a 12,000-character prompt and
  *  the phone rules, 36,000 more stays under ~13k tokens of English. */
 const MAX_REFERENCE_CHARS = 36_000;
+/** Background a bench ring may append, to measure what too much does. */
+const BENCH_REFERENCE_CHARS = 80_000;
 
 /** A call nobody has said a word on for this long is over. */
 const SILENT_CALL_MS = 15 * 60_000;
@@ -1686,7 +1694,15 @@ async function testRing(req: Request, env: Env, origin: string): Promise<Respons
   const secret = req.headers.get("X-Test-Secret") ?? "";
   if (!env.TEST_RING_SECRET || !env.TEST_CALLER_NUMBER || !safeEqual(secret, env.TEST_RING_SECRET))
     return fail(403, "forbidden");
-  const { script, as, repo, pad, instructions, record, outbound } = (await req.json().catch(() => ({}))) as {
+  const { script, as, repo, pad, instructions, record, outbound, reference, prompt, items, itemsVia, itemsAhead } = (await req.json().catch(() => ({}))) as {
+    /** Background notes: this many characters of filler, or the text. */
+    reference?: number | string;
+    /** An outbound bench call's prompt, instead of the quick-questions one. */
+    prompt?: string;
+    /** A brief in parts (LiveConfig.items), on an outbound bench call. */
+    items?: LiveConfig["items"];
+    itemsVia?: LiveConfig["itemsVia"];
+    itemsAhead?: number;
     script?: Array<{ pause?: number; say?: string }>;
     /** Ring in as this verified number, so the call reaches that user's
      *  watcher. Only numbers listed in TEST_RING_AS. */
@@ -1715,16 +1731,20 @@ async function testRing(req: Request, env: Env, origin: string): Promise<Respons
     await db.stashPut(env, `testas:${env.TEST_CALLER_NUMBER}`, as, 3600);
     await db.stashPut(env, `testrepo:${env.TEST_CALLER_NUMBER}`, repo!, 3600);
   }
-  await db.stashPut(env, `testpad:${env.TEST_CALLER_NUMBER}`, String(Math.min(40_000, Math.max(0, Number(pad) || 0))), 3600);
+  // GPT-Live takes 16,384 tokens of instructions: about 60,000 characters.
+  await db.stashPut(env, `testpad:${env.TEST_CALLER_NUMBER}`, String(Math.min(60_000, Math.max(0, Number(pad) || 0))), 3600);
+  const ref = typeof reference === "number" ? fillerNotes(Math.min(BENCH_REFERENCE_CHARS, reference)) : (reference ?? "").slice(0, BENCH_REFERENCE_CHARS);
+  await db.stashPut(env, `testref:${env.TEST_CALLER_NUMBER}`, ref, 3600);
   await db.stashPut(env, `testinstr:${env.TEST_CALLER_NUMBER}`, typeof instructions === "string" ? instructions.slice(0, 20_000) : "", 3600);
   if (outbound) {
     await db.stashPut(env, `benchanswer:${env.TEST_CALLER_NUMBER}`, JSON.stringify(script), 600);
     const r = await startCall(
       env,
       env.TEST_CALLER_NUMBER,
-      "You are on a short test call. The person who answers will ask you a few quick questions. Answer each one at once, in a few words. When they say goodbye, say goodbye.",
+      prompt ??
+        "You are on a short test call. The person who answers will ask you a few quick questions. Answer each one at once, in a few words. When they say goodbye, say goodbye.",
       origin,
-      { transport: outbound },
+      { transport: outbound, ...(ref ? { reference: ref } : {}), ...(items?.length ? { items, itemsVia, itemsAhead } : {}) },
     );
     return json(r);
   }
@@ -1763,8 +1783,11 @@ async function sipTrunk(req: Request, env: Env): Promise<Response> {
 /** A test ring's filler: background notes of the length a brief runs to. */
 async function testPadding(env: Env): Promise<string> {
   const n = Number((await db.stashGet(env, `testpad:${env.TEST_CALLER_NUMBER}`)) ?? 0);
-  if (!n) return "";
-  let out = "\n\n# Background notes (not for this call)\n";
+  return n ? `\n\n# Background notes (not for this call)\n${fillerNotes(n)}` : "";
+}
+
+function fillerNotes(n: number): string {
+  let out = "";
   for (let i = 1; out.length < n; i++)
     out += `\n## Item ${i}: pull request #${400 + i}\nA change to the billing module that adjusts how overage minutes are rounded. Tests pass; one reviewer asked whether the rounding should happen per call or per month. The author prefers per call because it matches the invoice lines. Open question: merge now or wait for the reviewer.\n`;
   return out.slice(0, n);

@@ -77,6 +77,13 @@ export interface LiveConfig {
    *  caller's first words, 20,000 and more broke the call. A placed call's
    *  reference goes in its instructions instead. */
   reference?: string;
+  /** A brief in parts, one per agenda item (under test, 2 Dec): the
+   *  instructions hold the agenda, and an item's detail is handed to the
+   *  voice when it says that item's title. `itemsAhead` also hands over the
+   *  next one, so it is there before the voice moves on. */
+  items?: Array<{ title: string; detail: string }>;
+  itemsVia?: "thinking" | "instructions";
+  itemsAhead?: number;
   /** The line dialled this call (a ring-back, an outbound brief), so a
    *  mailbox may answer it: a greeting heard early hangs up. */
   placed?: boolean;
@@ -716,6 +723,7 @@ export class LiveCall {
     if (this.buf && this.buf.role !== role) void this.flush();
     if (!this.buf) this.buf = { role, text: "" };
     this.buf.text += text;
+    if (role === "assistant" && this.cfg?.items?.length) this.hopOn(this.buf.text);
     // The caller speaking again cancels a pending hang-up, unless it is more
     // goodbye or a breath the transcriber wrote down ("[inhale]").
     if (role === "user" && this.hangupTimer && !closingWords(this.buf.text)) this.cancelHangup();
@@ -1147,9 +1155,42 @@ export class LiveCall {
     return Response.json({ ok: true });
   }
 
+  /** Items whose detail the voice already has. */
+  private itemsGiven = new Set<number>();
+
+  /** The voice named an item: hand it that item's detail (and the next
+   *  `itemsAhead`), unless it has them. */
+  private hopOn(said: string): void {
+    const items = this.cfg?.items ?? [];
+    const n = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    const heard = n(said);
+    items.forEach((item, i) => {
+      if (this.itemsGiven.has(i) || !heard.includes(n(item.title))) return;
+      for (let k = i; k <= Math.min(items.length - 1, i + (this.cfg?.itemsAhead ?? 0)); k++) this.giveItem(k, i === k ? "named" : "ahead");
+    });
+  }
+
+  private giveItem(i: number, why: "named" | "ahead" | "first"): void {
+    const item = this.cfg?.items?.[i];
+    if (!item || this.itemsGiven.has(i)) return;
+    this.itemsGiven.add(i);
+    const content = `Detail for agenda item ${i + 1}, "${item.title}". Use it when you are on this item or asked about it; never read it out: ${item.detail}`;
+    const via = this.cfg?.itemsVia ?? "thinking";
+    const id = `item${i}`;
+    log({ ev: "live item", call: this.ourCallId, i, why, via, chars: content.length });
+    if (via === "thinking") this.addNotes(content);
+    else
+      for (let k = 0; k < content.length; k += 1600)
+        this.send({ type: "session.instructions.append", delegation_id: null, event_id: `${id}_${k}`, content: content.slice(k, k + 1600) });
+  }
+
   /** The placer's reference, once per call, before the voice speaks. */
   private referenceGiven = false;
   private addReference(): void {
+    // The first item, and as many ahead as asked: on 2 Dec, with only the
+    // first given, the voice said the second's title and then fell silent.
+    if (this.cfg?.items?.length && !this.itemsGiven.size)
+      for (let k = 0; k <= (this.cfg.itemsAhead ?? 0); k++) this.giveItem(k, k ? "ahead" : "first");
     const ref = this.cfg?.reference?.trim();
     if (!ref || this.referenceGiven) return;
     this.referenceGiven = true;

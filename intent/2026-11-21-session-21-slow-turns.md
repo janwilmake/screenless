@@ -311,6 +311,21 @@ there, its `prep-meeting` plugs into screenless prep when present.
   per item, "where the ai can choose to hop to the next brief during the
   call", so each stays small. Proposed: the agenda in the prompt, each
   item's detail handed over when the voice names its title.
+- 2 Dec: Jan: "pls verify if u can have the gptlive swap the brief easily
+  and if it can do that naturally by doing a few tests. also test the
+  latency w/ different brief sizes so we can desgin this properly".
+  OpenAI's docs: 128k tokens of context; instructions at most 16,384
+  tokens and fixed at start, only appended to (500 tokens an append),
+  never replaced or removed. Measured (bench ring, five questions):
+  instructions of 0/20k/55k chars all answer in ~1.1-1.3 s; background
+  appended at the start is fine at 5k, loses the first words at 12k, and
+  breaks the call at 20k and 80k. Hop test over SIP, three items whose
+  facts were only in their detail: the voice said each title exactly
+  ("Next up: Lisbon office move") every time and the detail landed
+  ~0.5 s later; as thinking it then fell silent after the title unless
+  that item was already given, as instructions it cut itself off
+  mid-sentence. Thinking with the next item given ahead flowed like the
+  all-in-the-prompt control. --brief-file moved into the instructions.
 
 Open: OpenAI's answer on EU residency and inbound SIP; the agenda test in a
 real meeting with the EU Recall key; whether SIP
