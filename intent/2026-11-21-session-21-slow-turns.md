@@ -303,6 +303,15 @@ there, its `prep-meeting` plugs into screenless prep when present.
   80,000 chars of reference as background notes; the voice gives one item a
   turn, never reads ids, and explains fully when asked.
 
+- 2 Dec: Jan: "ye meetrings should get reconnect aswell". A meeting opens
+  its voice's sideband the same way, so it gets the same 10-minute refresh,
+  from the alarm that already polls the bot. Without `session.close`: that
+  would end the voice, not just the socket.
+- 2 Dec, an idea of Jan's, not yet decided: split a big brief into one part
+  per item, "where the ai can choose to hop to the next brief during the
+  call", so each stays small. Proposed: the agenda in the prompt, each
+  item's detail handed over when the voice names its title.
+
 Open: OpenAI's answer on EU residency and inbound SIP; the agenda test in a
 real meeting with the EU Recall key; whether SIP
 straight from Telnyx to OpenAI cuts the ~0.55 s phone path; standby seen

@@ -88,6 +88,13 @@ const POLL_HOLD_MS = 20_000;
  *  real-time socket closing is the faster sign it left. */
 const POLL_JOINING_MS = 3_000;
 const POLL_IN_CALL_MS = 15_000;
+/**
+ * How old the voice's sideband may get before it is opened again. An
+ * outgoing WebSocket belongs to the invocation that opened it, which is cut
+ * at 15 minutes of wall time: a phone call died that way on 2 Dec (live.ts,
+ * SIDEBAND_REFRESH_MS), and a meeting opens its sideband the same way.
+ */
+const SIDEBAND_REFRESH_MS = 10 * 60_000;
 /** A bot still outside the meeting this long after its join time gives up. */
 const ADMIT_TIMEOUT_MS = 20 * 60_000;
 /** One append of thinking or commentary holds about 500 tokens; chimein's
@@ -116,6 +123,8 @@ export class MeetingCall {
   private recallSockets = new Set<WebSocket>();
   /** The trusted server-side connection to the page's voice session. */
   private sb: WebSocket | null = null;
+  /** When `sb` was opened: refreshed before the invocation holding it ends. */
+  private sbAt = 0;
   private voiceGen = 0;
   private seq = 0;
   /** The voice is in standby (see the session config). */
@@ -261,6 +270,7 @@ export class MeetingCall {
     if (!this.joined && Date.now() - (this.cfg.joinAt ?? 0) > ADMIT_TIMEOUT_MS && this.cfg.joinAt !== undefined)
       return void (await this.finish("never admitted"));
     if (this.joined) await this.announce();
+    if (this.sb && Date.now() - this.sbAt > SIDEBAND_REFRESH_MS) await this.refreshSideband();
     await this.state.storage.setAlarm(Date.now() + (this.joined ? POLL_IN_CALL_MS : POLL_JOINING_MS));
   }
 
@@ -440,11 +450,7 @@ export class MeetingCall {
       return;
     }
     ws.accept();
-    this.sb = ws;
-    ws.addEventListener("message", (ev) => {
-      if (gen === this.voiceGen) void this.fromVoice(ev);
-    });
-    ws.addEventListener("close", (ev) => log({ ev: "meeting sideband closed", call: this.callId, gen, code: ev.code }));
+    this.listen(ws, gen);
     // The arrival notice is the chat message Recall posts on join; spoken as
     // well, it cut into a conversation already under way.
     if (!this.greeted) this.greeted = true;
@@ -455,6 +461,42 @@ export class MeetingCall {
     }
     for (const n of this.notes) this.thinking(n);
     if (this.handoffs.length) this.thinking(this.summary());
+  }
+
+  private listen(ws: WebSocket, gen: number): void {
+    this.sb = ws;
+    this.sbAt = Date.now();
+    ws.addEventListener("message", (ev) => {
+      if (gen === this.voiceGen) void this.fromVoice(ev);
+    });
+    ws.addEventListener("close", (ev) => log({ ev: "meeting sideband closed", call: this.callId, gen, code: ev.code }));
+  }
+
+  /** The same voice session on a fresh socket, from this invocation: nothing
+   *  is replayed, and the old socket is closed without ending the session
+   *  (closeSideband would). If the attach fails the old one stays, and the
+   *  page restarts the voice if it then drops. */
+  private async refreshSideband(): Promise<void> {
+    const sessionId = await this.state.storage.get<string>("voiceSession");
+    if (!sessionId) return;
+    const res = await fetch(`${LIVE_API}/${encodeURIComponent(sessionId)}/attach`, {
+      headers: { Upgrade: "websocket", Authorization: `Bearer ${this.env.OPENAI_LIVE_API_KEY}` },
+    });
+    const ws = res.webSocket;
+    if (!ws) {
+      console.error("meeting sideband refresh failed", this.callId, res.status);
+      this.sbAt = Date.now();
+      return;
+    }
+    ws.accept();
+    const old = this.sb;
+    this.listen(ws, ++this.voiceGen);
+    try {
+      old?.close(1000, "refreshed");
+    } catch {
+      /* already gone */
+    }
+    log({ ev: "meeting sideband refreshed", call: this.callId });
   }
 
   private closeSideband(): void {
