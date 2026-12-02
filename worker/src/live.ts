@@ -72,9 +72,10 @@ export interface LiveConfig {
   callSid: string;
   /** Test rings only: the one watcher repo allowed to serve this call. */
   onlyRepo?: string;
-  /** Reference from whoever placed the call (`screenless call --brief-file`):
-   *  given to the voice as background, to explain items from when asked,
-   *  while the spoken agenda stays in the instructions. */
+  /** Background appended at the start, as thinking. Only the bench sets it
+   *  now: measured 2 Dec, 5,000 characters were fine, 12,000 lost the
+   *  caller's first words, 20,000 and more broke the call. A placed call's
+   *  reference goes in its instructions instead. */
   reference?: string;
   /** The line dialled this call (a ring-back, an outbound brief), so a
    *  mailbox may answer it: a greeting heard early hangs up. */

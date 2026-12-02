@@ -494,7 +494,15 @@ async function startCall(
     userId: opts.userId ?? "",
     mode: "restricted",
     unwatched: true,
-    instructions: instructionsFor(prompt),
+    // The reference goes in the instructions, never as background appends:
+    // measured 2 Dec, 55,000 characters of instructions cost nothing a caller
+    // hears, while 20,000 of appended background at the start lost the first
+    // questions and had the voice answer from the notes.
+    instructions:
+      instructionsFor(prompt) +
+      (opts.reference?.trim()
+        ? `\n\n## Reference\nBackground from whoever placed this call, to explain an item properly when the caller asks what it is about. Never read it out, and never read its ids or numbers aloud.\n\n${opts.reference.trim()}`
+        : ""),
     greeting: "",
     opening:
       "If the brief above says how to open, open that way. Otherwise greet them warmly, say you are their screenless assistant with a couple of things to run past them, and begin with the first item.",
@@ -503,7 +511,6 @@ async function startCall(
     callSid: "",
     // Over SIP no Telnyx detection runs, so the brief listens for a mailbox.
     placed: true,
-    ...(opts.reference?.trim() ? { reference: opts.reference } : {}),
   };
   await db.stashPut(env, `voice:${callId}`, JSON.stringify(cfg), 7200);
 
@@ -1070,9 +1077,10 @@ async function sweepStaleInbound(env: Env): Promise<number> {
   return n;
 }
 
-/** The most background one call may carry: about 20k tokens, which the
- *  voice reads again on every turn. */
-const MAX_REFERENCE_CHARS = 80_000;
+/** The most reference one call may carry. It goes in the instructions,
+ *  which GPT-Live caps at 16,384 tokens: with a 12,000-character prompt and
+ *  the phone rules, 36,000 more stays under ~13k tokens of English. */
+const MAX_REFERENCE_CHARS = 36_000;
 
 /** A call nobody has said a word on for this long is over. */
 const SILENT_CALL_MS = 15 * 60_000;

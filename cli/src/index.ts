@@ -1495,7 +1495,7 @@ async function call(args: string[]): Promise<void> {
   if (briefFile) {
     const { readFile } = await import("node:fs/promises");
     reference = await readFile(briefFile, "utf8").catch((err) => die(`cannot read ${briefFile}: ${(err as Error).message}`));
-    if (reference.length > 80_000) die(`${briefFile} is ${reference.length} chars; the voice takes at most 80000`);
+    if (reference.length > 36_000) die(`${briefFile} is ${reference.length} chars; the voice takes at most 36000`);
   }
 
   const asJson = args.includes("--json");
@@ -1923,7 +1923,7 @@ ${c.bold("Call options")}
                        your configured call time
   --hold               park it with no time at all — it waits until you ring in
   --brief-file <file>  background the voice explains items from when asked
-                       (up to 80000 chars); keep the prompt itself the short,
+                       (up to 36000 chars); keep the prompt itself the short,
                        spoken agenda. Not with --at or --hold
   --json               emit the raw result instead of a formatted transcript
 
