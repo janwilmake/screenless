@@ -119,13 +119,14 @@ fi
 install_skills() { # $1 = an agent's global skills dir (fallback path)
   local root="$1"
   [ -f "$tmp/skill/SKILL.md" ] || return 0
-  rm -rf "$root/screenless" "$root/call-when-afk" "$root/morning-pr-review"
-  mkdir -p "$root/screenless" "$root/call-when-afk"
+  # call-when-afk is the old name of call: removed on upgrade.
+  rm -rf "$root/screenless" "$root/call" "$root/call-when-afk" "$root/morning-pr-review"
+  mkdir -p "$root/screenless" "$root/call"
   # screenless — the watcher, the core skill
   cp "$tmp/skill/SKILL.md" "$root/screenless/SKILL.md"
   [ -f "$tmp/skill/APPLY.md" ] && cp "$tmp/skill/APPLY.md" "$root/screenless/APPLY.md"
-  # call-when-afk
-  [ -f "$tmp/skill/CALL-WHEN-AFK.md" ] && cp "$tmp/skill/CALL-WHEN-AFK.md" "$root/call-when-afk/SKILL.md"
+  # call — phone the user their decisions
+  [ -f "$tmp/skill/CALL.md" ] && cp "$tmp/skill/CALL.md" "$root/call/SKILL.md"
   # morning-pr-review — the optional nightly loop, with its press toolkit at the
   # path the skill spells out.
   if [ -f "$tmp/skill/MORNING-PR-REVIEW.md" ]; then

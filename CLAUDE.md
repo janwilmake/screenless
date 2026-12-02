@@ -81,8 +81,9 @@ skills built on top. Five parts:
   - `screenless/` — the **watcher**, the core skill: `/screenless` arms
     `screenless watch` so the team's incoming calls land in this terminal and
     the agent acts on them (`APPLY.md` is the return leg for a call's decisions).
-  - `call-when-afk/` — turns blocking questions into phone calls while the user
-    is away.
+  - `call/` — phones the user the decisions only they can make: when asked,
+    or for every blocking question while they are away; how to write a long
+    `--brief-file` in items.
   - `morning-pr-review/` — the **optional** nightly loop: `screenless wait` is
     its gate (not a scheduler, see its README), it builds the call brief and the
     weekly paper, and its `press/` subdir is the PDF toolkit (`collect.mjs`, the

@@ -405,6 +405,16 @@ there, its `prep-meeting` plugs into screenless prep when present.
   only `screenless call --help` did. call-when-afk now carries the limits
   and how to write an item, and triggers on any decision call with a
   brief, since hyre-11 phoned Jan without being away.
+- 2 Dec: Jan: "i think call when afk isnt the right skillname, maybe it
+  fits better to simply call it /call? because its not just when afk.
+  thats just 1 usecase". Renamed to `call`: asked-for calls and the away
+  mode are its two ways in; the installer removes the old directory.
+  Then Jan: "what does it say about gathering context before placing the
+  call? i thin k that part is super important". Almost nothing: it gave
+  the spoken shape and, since today, what a brief item holds. Added
+  "Before you dial: gather the context": read the ticket, comments, diff,
+  state and who asked; recheck state just before dialling; answer the
+  follow-ups in advance; recommend; name what is unknown.
 
 Open: a voice per item past 15 minutes (the sideband refresh is built,
 not yet heard on a long call); the last voice's read-back with only the

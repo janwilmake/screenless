@@ -1,23 +1,31 @@
 ---
-name: call-when-afk
-description: Ask blocking questions by phone while the user is away from the keyboard. Use whenever the user says they will be AFK, away, stepping out, offline, on a walk, in a meeting, "call me if you need me", or otherwise unreachable — for the rest of the session, instead of stopping the turn with a question, place a `screenless call` with the question and continue when the answer comes back. Also use whenever a session places a `screenless call` with decisions for the user, above all with a `--brief-file`: how long a brief may be and how to split it into items.
+name: call
+description: Phone the user with the decisions only they can make, and carry on with their answers — `screenless call` rings them, holds the conversation and returns the transcript. Use when the user asks to be called ("call me about these", "/call", decide these tickets or PRs by phone), and whenever they say they will be AFK, away, stepping out, offline, on a walk, in a meeting, "call me if you need me", or otherwise unreachable — then, for the rest of the session, place a call instead of stopping the turn with a question. Also covers how long a brief may be and how to split a long one into items with `--brief-file`.
 ---
 
-# call-when-afk
+# call
 
-The user is leaving the keyboard but wants the work to keep going. Normally,
-when you hit something only they can decide, you end the turn and wait. They
-cannot answer a terminal they are not looking at — but they can answer a phone.
+`screenless call` rings the user, holds the conversation, and returns the
+transcript when they hang up. The voice on the phone has no tools and takes no
+action: it relays your questions and collects the answers, and you act on them
+here. It is how a session gets a decision from someone who is not looking at
+the terminal.
 
-So for the rest of this session: **never end a turn on a blocking question.
-Phone it instead.** `screenless call` rings the user, holds the conversation,
-and returns the transcript when they hang up — so the question becomes a call,
-the answer comes back in-process, and the session continues without stopping.
+Two ways in:
 
-This is armed the moment the user says they are away, and it stays on until
-they say they are back (or the session ends).
+- **Asked for.** The user says "call me about these", "/call", or wants to
+  decide a batch of things by phone: the stale tickets, the PRs waiting on
+  them. Place one call with all of it, and when it is more than a question or
+  two, give the voice a brief (see *`--brief-file`* below).
+- **Away from the keyboard.** The user says they are stepping out but want the
+  work to keep going. Normally, when you hit something only they can decide,
+  you end the turn and wait; they cannot answer a terminal they are not
+  looking at, but they can answer a phone. So for the rest of the session,
+  **never end a turn on a blocking question: phone it instead.** This is armed
+  the moment they say they are away and stays on until they say they are back
+  (or the session ends).
 
-## The rule
+## The rule while they are away
 
 When you reach a point where you would otherwise stop and ask the user a
 question:
@@ -44,6 +52,34 @@ question:
 3. **Continue.** Apply the answer and keep working until the next genuine fork,
    then call again. One call per decision, for the rest of the session.
 
+## Before you dial: gather the context
+
+The voice cannot look anything up during the call. Every question it cannot
+answer from what you gave it becomes "your agent will pick that up after the
+call", a decision the user cannot make, and a call that wasted their time. On
+a real call they asked "what are these seventeen tickets about?", "which
+customer is this for?" and "do you know what changed?", and heard "I can't
+check that" each time. So the work before the call is most of the call:
+
+- **Read the source, not your memory of it.** For each decision: the
+  ticket with its description and comments (the intent lives there), the
+  linked PR's actual diff (never summarise a diff you have not read), its
+  state now (merged, CI, review, who it waits on), related tickets, and the
+  thread or message where it was asked for, with who asked and when.
+- **Check the state just before dialling.** A fact that was true this
+  morning and is not now is worse than none: the user decides on it.
+- **Answer the follow-ups in advance.** Expect "why", "what is the
+  evidence", "who asked", "what changed in the code", "which customer",
+  "what happens if we don't", and write the answers down.
+- **Work out each option's consequence and your recommendation**, with the
+  reason, so the user can say "yes" and be done.
+- **Name what you could not find.** "Unknown: whether Tamás has seen it" lets
+  the voice say so instead of guessing.
+
+All of that goes in the brief (`--brief-file`, below), not in the spoken
+prompt. Gathering it may take minutes per decision; it is worth them. A
+single question while the user is away needs the same, only smaller.
+
 ## Writing the question for the ear
 
 The call is spoken, and the user is walking, driving, or half-listening. Write
@@ -60,9 +96,6 @@ question, last:
 - Keep it under about a minute of talking. If you have several decisions
   waiting at once, put them in **one call** as two or three items, not three
   separate calls — it is their phone, and their credit.
-
-The assistant on the call has no tools and takes no action; it only relays your
-question and collects their answer. You are the one who acts on it, here.
 
 ## When the decisions need context: `--brief-file`
 
@@ -112,7 +145,7 @@ happens:
   credit, say so plainly and fall back to stopping with the question. Do not
   loop retrying a call that cannot be placed.
 
-## Ending the mode
+## Ending the away mode
 
 When the user says they are back — or answers a call by saying so — stop
 placing calls and return to asking in the terminal. Give them a short catch-up

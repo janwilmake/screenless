@@ -73,8 +73,10 @@ A *skill* is a prompt that points the line at a job. **screenless** itself is
 the skill that arms a session; two more ship as worked examples of agents
 calling *you*, and you build the rest.
 
-- **call-when-afk** — tell your agent you're stepping out and it stops pausing
-  on questions. It phones you each one and continues the moment you answer.
+- **call** — your agent phones you the decisions only you can make and
+  continues the moment you answer: when you ask it to (a batch of tickets, a
+  long brief split into items), or for every blocking question once you tell
+  it you're stepping out.
 - **morning-pr-review** *(optional)* — the nightly loop. At 03:00 it reads your
   repo's pull requests and tickets, calls each person about the few decisions
   that are theirs, and hands the transcript to your agent, which does the work.

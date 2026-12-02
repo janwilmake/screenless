@@ -35,7 +35,7 @@ cp "$here"/src/* "$out"/
 # screenless` (skills.sh) discovers them; these flat copies are what the bash
 # installer fetches.
 cp "$root"/skills/screenless/SKILL.md "$root"/skills/screenless/APPLY.md "$out"/
-cp "$root"/skills/call-when-afk/SKILL.md "$out"/CALL-WHEN-AFK.md
+cp "$root"/skills/call/SKILL.md "$out"/CALL.md
 cp "$root"/skills/morning-pr-review/SKILL.md "$out"/MORNING-PR-REVIEW.md
 
 # The morning-pr-review skill calls press/bin/*.mjs by absolute path under

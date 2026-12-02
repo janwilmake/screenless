@@ -398,7 +398,7 @@ worker/                    the one Worker — site, team page, and the whole API
 skills/                    the branded skills — installable via skills.sh
   screenless/                the watcher: takes incoming calls and acts on them
     SKILL.md, APPLY.md         the watcher, and the return leg after a call
-  call-when-afk/             phone the user their questions while away
+  call/                      phone the user their decisions
   morning-pr-review/         the optional nightly loop: brief + weekly paper
     SKILL.md
     press/                     the PDF toolkit the paper skill calls
