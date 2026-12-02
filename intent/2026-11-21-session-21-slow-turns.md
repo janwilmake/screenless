@@ -262,6 +262,14 @@ there, its `prep-meeting` plugs into screenless prep when present.
   (his own account, Wilmake B.V.); the key lives there and RECALL_REGION is
   eu-central-1, so meeting audio stays in the EU and Hyre does not pay for it.
 
+- 2 Dec: login on screenless.sh/team failed with "resend 401: API key is
+  invalid". The domain lived in the Resend team of wijnand@hyre.io, which
+  asked for 2FA. Jan: "please signup screenless.sh under jan@wilmake.com
+  account". Claimed it in Resend team wilmake (eu-west-1, Resend Forge): new
+  DKIM, CNAMEs `send` and `rsend`, the old SES `send` MX/TXT deleted ("you
+  may delete em"). RESEND_API_KEY is now a sending-only key for
+  screenless.sh; a login code was delivered to Jan's own address.
+
 Open: OpenAI's answer on EU residency and inbound SIP; the agenda test in a
 real meeting with the EU Recall key; whether SIP
 straight from Telnyx to OpenAI cuts the ~0.55 s phone path; standby seen
