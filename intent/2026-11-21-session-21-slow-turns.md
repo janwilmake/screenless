@@ -445,3 +445,13 @@ real meeting with the EU Recall key; whether SIP
 straight from Telnyx to OpenAI cuts the ~0.55 s phone path; standby seen
 working in a meeting. Whether GPT-Live keeps quiet on an unwatched ring-in the way
 Realtime's no-auto-response mode forced it to.
+- 2 Dec, late: Jan: "callback flow: yes what r u waiting for?", "20 minute
+  bench call: do it now", and "pls explain the pickup brief ... does it
+  slow down the answer????". The bench found every call failing: OpenAI's
+  SIP dial began requiring `OpenAI-Alpha: quicksilver=v2`, and with it the
+  project is refused ("does not have access to the Live API"). Calls moved
+  to the relay, items to a swapped voice per item, until OpenAI grants v2.
+  Jan: "wtf this is strange to have as a braeking change like this, what
+  shall i tweet about it?". The callback flow was built: the ring-in voice
+  offers it for anything to discuss, the watcher flags it, the skills make
+  it the session's first job.
