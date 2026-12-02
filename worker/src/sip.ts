@@ -30,6 +30,14 @@ async function hmacHex(secret: string, label: string): Promise<string> {
 
 /** The trunk's SIP username and password. Telnyx: user 4–32 alphanumeric
  *  with a letter in the first five; password 8–128. */
+/** Sent on every live-session request. Since 2 Dec 2026 (about 21:30) a SIP
+ *  dial without `OpenAI-Alpha: quicksilver=v2` fails ("AVAS requires ..."),
+ *  and with it every request fails ("Your project does not have access to the
+ *  Live API"); the relay works only without it. So calls go over the relay
+ *  (LIVE_OUTBOUND) until OpenAI gives the project v2: then set the header
+ *  here and LIVE_OUTBOUND back to "sip". */
+export const OPENAI_ALPHA = {} as const;
+
 export async function trunkCredentials(env: Env): Promise<{ username: string; password: string }> {
   const h = await hmacHex(env.SESSION_SECRET, "telnyx-openai-sip-trunk");
   return { username: `screenless${h.slice(0, 10)}`, password: h.slice(10, 58) };
@@ -89,7 +97,7 @@ export async function dial(
   const { username, password } = await trunkCredentials(env);
   const res = await fetch("https://api.openai.com/v1/live/sessions", {
     method: "POST",
-    headers: { Authorization: `Bearer ${env.OPENAI_LIVE_API_KEY}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${env.OPENAI_LIVE_API_KEY}`, ...OPENAI_ALPHA, "Content-Type": "application/json" },
     body: JSON.stringify({
       session: {
         model: o.model,
@@ -117,7 +125,7 @@ export async function dial(
 export async function hangup(env: Env, sessionId: string): Promise<void> {
   await fetch(`https://api.openai.com/v1/live/sessions/${sessionId}/hangup`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${env.OPENAI_LIVE_API_KEY}` },
+    headers: { Authorization: `Bearer ${env.OPENAI_LIVE_API_KEY}`, ...OPENAI_ALPHA },
   }).catch(() => undefined);
 }
 

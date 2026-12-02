@@ -659,8 +659,13 @@ async function placeCall(req: Request, env: Env, origin: string): Promise<Respon
     return fail(400, `reference too long (max ${MAX_REFERENCE_CHARS} chars)`);
   const parts = items === undefined ? undefined : checkItems(items, reference);
   if (typeof parts === "string") return fail(400, parts);
-  // With items the call is a conference: a GPT-Live session per item.
-  const brief = parts ? { items: parts, transport: "conference" as const } : {};
+  // With items the call is a conference: a GPT-Live session per item. The
+  // conference needs SIP; over the relay each item's voice swaps in instead.
+  const brief = parts
+    ? env.LIVE_OUTBOUND === "sip"
+      ? { items: parts, transport: "conference" as const }
+      : { items: parts, itemsVia: "swap" as const }
+    : {};
 
   // The voice follows whatever language the caller speaks — the model
   // switches on its own, so there is nothing to configure or pass down.

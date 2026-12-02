@@ -37,6 +37,7 @@
  * was a no-op.
  */
 
+import { OPENAI_ALPHA } from "./sip";
 import type { Env } from "./index";
 import * as db from "./db";
 import * as telnyx from "./telnyx";
@@ -340,7 +341,7 @@ export class LiveCall {
   private async attachSideband(): Promise<boolean> {
     const gen = ++this.voiceGen;
     const res = await fetch(sip.sidebandUrl(this.sipSession), {
-      headers: { Upgrade: "websocket", Authorization: `Bearer ${this.env.OPENAI_LIVE_API_KEY}` },
+      headers: { Upgrade: "websocket", Authorization: `Bearer ${this.env.OPENAI_LIVE_API_KEY}`, ...OPENAI_ALPHA },
     });
     const ws = res.webSocket;
     if (!ws) {
@@ -444,7 +445,7 @@ export class LiveCall {
     this.live = false;
     this.voiceAskedAt = Date.now();
     const res = await fetch("https://api.openai.com/v1/live/sessions", {
-      headers: { Upgrade: "websocket", Authorization: `Bearer ${this.env.OPENAI_LIVE_API_KEY}` },
+      headers: { Upgrade: "websocket", Authorization: `Bearer ${this.env.OPENAI_LIVE_API_KEY}`, ...OPENAI_ALPHA },
     });
     this.voiceOpenAt = Date.now();
     const ws = res.webSocket;
@@ -1432,7 +1433,7 @@ export class LiveCall {
    *  onMessage, the standby's to onStandby. */
   private async openSideband(v: ConfVoice): Promise<boolean> {
     const res = await fetch(sip.sidebandUrl(v.sessionId), {
-      headers: { Upgrade: "websocket", Authorization: `Bearer ${this.env.OPENAI_LIVE_API_KEY}` },
+      headers: { Upgrade: "websocket", Authorization: `Bearer ${this.env.OPENAI_LIVE_API_KEY}`, ...OPENAI_ALPHA },
     });
     const ws = res.webSocket;
     if (!ws) {

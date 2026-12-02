@@ -24,6 +24,7 @@
  * speech gate, measured in its eval).
  */
 
+import { OPENAI_ALPHA } from "./sip";
 import type { Env } from "./index";
 import { afterCallEnded } from "./index";
 import * as db from "./db";
@@ -403,7 +404,7 @@ export class MeetingCall {
     for (const extra of tries) {
       res = await fetch(LIVE_API, {
         method: "POST",
-        headers: { Authorization: `Bearer ${this.env.OPENAI_LIVE_API_KEY}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${this.env.OPENAI_LIVE_API_KEY}`, ...OPENAI_ALPHA, "Content-Type": "application/json" },
         body: JSON.stringify({
           session: {
             ...extra,
@@ -438,7 +439,7 @@ export class MeetingCall {
     this.lastAnswerMs = 0;
     this.outputEndMs = 0;
     const res = await fetch(`${LIVE_API}/${encodeURIComponent(sessionId)}/attach`, {
-      headers: { Upgrade: "websocket", Authorization: `Bearer ${this.env.OPENAI_LIVE_API_KEY}` },
+      headers: { Upgrade: "websocket", Authorization: `Bearer ${this.env.OPENAI_LIVE_API_KEY}`, ...OPENAI_ALPHA },
     });
     const ws = res.webSocket;
     if (!ws) {
@@ -480,7 +481,7 @@ export class MeetingCall {
     const sessionId = await this.state.storage.get<string>("voiceSession");
     if (!sessionId) return;
     const res = await fetch(`${LIVE_API}/${encodeURIComponent(sessionId)}/attach`, {
-      headers: { Upgrade: "websocket", Authorization: `Bearer ${this.env.OPENAI_LIVE_API_KEY}` },
+      headers: { Upgrade: "websocket", Authorization: `Bearer ${this.env.OPENAI_LIVE_API_KEY}`, ...OPENAI_ALPHA },
     });
     const ws = res.webSocket;
     if (!ws) {
