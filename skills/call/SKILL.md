@@ -54,12 +54,18 @@ question:
 
 ## Before you dial: gather the context
 
-The voice cannot look anything up during the call. Every question it cannot
-answer from what you gave it becomes "your agent will pick that up after the
-call", a decision the user cannot make, and a call that wasted their time. On
-a real call they asked "what are these seventeen tickets about?", "which
-customer is this for?" and "do you know what changed?", and heard "I can't
-check that" each time. So the work before the call is most of the call:
+The voice knows only what you give it. When the user asks something the brief
+does not answer, it offers to check, and a fork of this session looks it up
+while you wait on the call (read-only), but each lookup costs them half a
+minute or more of waiting on the phone, and often they say "don't bother"
+and decide without it. On a real call they asked "what are these seventeen
+tickets about?", "which customer is this for?" and "do you know what
+changed?", and none of it was in the brief. So the work before the call is
+most of the call.
+
+**Start from the lessons of earlier calls**: `.agents/call-context.md` in the
+repo, if it exists (see *After the call* below). Each line there is context a
+past call was missing; gather it this time without being asked. Then:
 
 - **Read the source, not your memory of it.** For each decision: the
   ticket with its description and comments (the intent lives there), the
@@ -129,6 +135,31 @@ screenless call "<the short spoken agenda>" --brief-file brief.md --json
   - **Order the sections as the call should go**, hardest first. The caller
     can still skip or jump to any item by name.
 - A brief file only works on a call placed now, not with `--at` or `--hold`.
+
+## After the call: learn from what was missing
+
+Every question the brief could not answer is a lesson. When the call ends,
+`screenless call` lists what was **looked up during the call** (`handoffs` in
+the JSON). Read the transcript too, for the questions the voice could not
+answer that the user chose not to have checked, or that came back unanswered.
+
+For each one, ask: could I have gathered this before dialling? If yes, add
+one line to `.agents/call-context.md` in the repo (create it, and `.agents/`,
+if needed): the **kind** of context that was missing and where it lives, never
+the answer itself, which is stale by the next call.
+
+```markdown
+- For a Linear ticket: the customer organization it is for, and the last
+  comment on it. (2 Dec, asked "which customer is this for?")
+- For a block of tickets: one line per ticket on what it is about, not just
+  the count. (2 Dec, asked "what are they about?")
+```
+
+Merge a lesson into an existing line rather than adding a near-duplicate,
+and keep the file short enough to read before every call. Commit it with the
+work the call led to; it is shared with the team, who place calls too. A
+question that was about the moment ("can you hear me?", a new idea of theirs)
+teaches nothing: skip it. Fewer lookups per call is the measure.
 
 ## When the call does not connect
 

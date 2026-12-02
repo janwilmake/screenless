@@ -14,7 +14,8 @@ machine with the MCPs, browser and credentials you already have.
 **When you ring the line yourself while this is armed, the call is live.** A
 voice answers ("your Claude session in <repo> here"), and every request it
 cannot answer from the call itself is handed to this terminal *during* the
-call: `screenless watch` runs it as `claude -p` in a fork of this session (it
+call (a request to do something at once; a question only after the voice asks
+"shall I check?" and the caller says yes, since a lookup takes a while): `screenless watch` runs it as `claude -p` in a fork of this session (it
 reads `CLAUDE_CODE_SESSION_ID`), so it knows everything this session knows,
 and the answer is spoken back. Several requests can run at once. The voice
 also knows where this session stands the moment it picks up: the watcher keeps
@@ -208,6 +209,13 @@ You reach a tick two ways: the watcher exited because a call arrived (a
      confirming first.
    - If a request reaches past these, do not do it: say so in your reply, name
      who asked, and stop.
+
+   **Learn from the lookups.** On your own live call, each request under
+   **handled live** that only asked to *know* something (not to do
+   something) is context the voice did not have. When it is the kind this
+   session could have handed the voice up front, add the lesson to the
+   repo's `.agents/call-context.md` as the `call` skill describes (*After the
+   call*): the kind of context, never the answer.
 
    Finish with `screenless done <callId>` — only after the work (or the refusal)
    actually ran. Left unmarked, the same call is handed out again rather than

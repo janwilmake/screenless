@@ -1397,14 +1397,15 @@ export class LiveCall {
       .join("\n\n");
     let sessionId: string;
     try {
-      // No delegation: nothing on a brief call can be looked up, and with it
-      // the voice said "let me check" to questions its item answers (2 Dec).
+      // Delegation only when the placing session serves the call: with
+      // nobody to answer, the voice said "let me check" to questions its item
+      // answers (2 Dec).
       sessionId = await sip.dial(this.env, {
         phone: cfg.joinNumber ?? "",
         instructions,
         voice: cfg.voice,
         model: this.liveModel ?? "gpt-live-1",
-        delegation: false,
+        delegation: !cfg.unwatched,
       });
     } catch (err) {
       this.clog({ ev: "conf dial failed", i, err: (err as Error).message });

@@ -415,6 +415,28 @@ there, its `prep-meeting` plugs into screenless prep when present.
   "Before you dial: gather the context": read the ticket, comments, diff,
   state and who asked; recheck state just before dialling; answer the
   follow-ups in advance; recommend; name what is unknown.
+- 2 Dec: Jan: "i thought if thers missing context, it can fork the open
+  /screenless session ... to look up and get back" and "after a call the
+  transcript gets analyzed to see how many handoffs ... we should learn
+  from". A placed call had nobody serving it. Then: "1 ok build it but i
+  think its best if it'd ask first 'shall i check?' because i dont like it
+  when it starts checking when it is not that important, cuz it takes so
+  long. generally, thats also the case when calling in... 2a". Built:
+  `screenless call` from Claude Code serves its own call (read-only, a fork
+  under 150k tokens, else a fresh run with the call's brief: one fork of
+  this session cost $59); the voice offers to check before delegating a
+  question, on placed calls and ring-ins; the CLI lists the lookups and the
+  call skill turns each into a line of `.agents/call-context.md` (2a: in the
+  repo, shared), read before the next brief. Jan: "you spoke in the
+  voicemail 3 x lol wtf": a placed call now opens only after a person
+  answers (a few words and a pause, or 4 s of silence; over 8 words
+  unbroken is a mailbox, hung up in silence), the first voice of a
+  conference joins muted, and nothing is delegated before a person has
+  answered. Test call: three lookups answered right, 9-16 s, $0.32-0.40
+  each; but the voice did not ask first, and once checked what its brief
+  held. Jan also: ring-ins carry too many handoffs to be useful; he
+  proposes ringing in with a topic, a callback once the session has
+  gathered the context. Proposed, not decided.
 
 Open: a voice per item past 15 minutes (the sideband refresh is built,
 not yet heard on a long call); the last voice's read-back with only the

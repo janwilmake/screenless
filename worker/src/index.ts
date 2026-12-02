@@ -326,7 +326,7 @@ export async function afterCallEnded(env: Env, callId: string, record: CallRecor
  * afterwards. Saying so in the prompt keeps the model from promising to "go
  * ahead and merge that", which it otherwise cheerfully does.
  */
-const instructionsFor = (prompt: string): string =>
+const instructionsFor = (prompt: string, served = false): string =>
   `${prompt}
 
 ## How to hold this conversation
@@ -378,7 +378,30 @@ they decide.
 Never say or imply that you have done something, or that you will do it. The
 transcript of this call is handed back to the caller's own agent afterwards,
 and that agent carries out every decision. If asked whether something is done,
-say plainly that their agent will apply it after the call.`;
+say plainly that their agent will apply it after the call.${served ? SERVED_NOTE : ""}`;
+
+/**
+ * A placed call whose session waits on it can look things up during it
+ * (\`screenless call\` serves its own call). Asked first, Jan: "i dont like it
+ * when it starts checking when it is not that important, cuz it takes so
+ * long" (2 Dec).
+ */
+const SERVED_NOTE = `
+
+## Looking things up during the call
+The session that placed this call is connected and can look things up while
+it lasts, but each lookup takes half a minute or more. When the caller asks
+something that what you were given does not answer, say so in a few words and
+ask whether to check, for example "That's not in my notes. Want me to check?
+It takes about half a minute." Delegate it only once they say yes, and at
+once, without asking, when they themselves ask you to look something up or
+check it. If they say no, carry on: the question reaches the session after the
+call. Only questions are delegated: a request to do, send or change something
+is noted for after the call, like every decision, and never delegated.
+${handoffRules({ ackAtOnce: true })}
+
+## Results
+${RESULT_RULES}`;
 
 /**
  * What a ring-in is told when no terminal is watching to take it live.
@@ -422,8 +445,9 @@ Background on the session arrives as notes in the first seconds of the call, and
 ${speakingRules("direct", o.self || "Claude", { phone: true })}
 
 # Delegation policy
-- Delegate every request to do, change, check, run, write, fix or send something, and every question about their code, project, pull requests, tickets, files, logs, email or tools that the notes and this call do not already answer. Their session does the work and tells you what to say.
-- Never answer from your own knowledge about their project, never guess, and never say you have no access: when the notes do not cover it, delegate.
+- Delegate at once every request to do, change, run, write, fix or send something, and every time the caller asks you to look something up or check it.
+- For a question about their code, project, pull requests, tickets, files, logs, email or tools that the notes and this call do not already answer, ask first: say in a few words that you would have to look it up, that it takes a bit, and whether they want you to. Delegate only once they say yes; if they say no, carry on. Looking up takes long enough that they would rather skip what does not matter.
+- Their session does the work and tells you what to say. Never answer from your own knowledge about their project, never guess, and never say you have no access: when the notes do not cover it, offer to check.
 - Do not delegate follow-ups already answered in this call or the notes.
 ${handoffRules({ ackAtOnce: true })}
 
@@ -488,6 +512,9 @@ async function startCall(
     items?: LiveConfig["items"];
     itemsVia?: LiveConfig["itemsVia"];
     itemsAhead?: number;
+    /** The session that placed the call serves its lookups (`screenless
+     *  call` from Claude Code): restricted, and asked before each. */
+    served?: boolean;
     /** Overrides LIVE_OUTBOUND, for the bench. "conference": the caller
      *  in a Telnyx room, a voice per item dialling in over SIP (experiment). */
     transport?: "sip" | "relay" | "conference";
@@ -505,13 +532,13 @@ async function startCall(
     engine: "live",
     userId: opts.userId ?? "",
     mode: "restricted",
-    unwatched: true,
+    unwatched: !opts.served,
     // The reference goes in the instructions, never as background appends:
     // measured 2 Dec, 55,000 characters of instructions cost nothing a caller
     // hears, while 20,000 of appended background at the start lost the first
     // questions and had the voice answer from the notes.
     instructions:
-      instructionsFor(prompt) +
+      instructionsFor(prompt, !!opts.served) +
       (opts.reference?.trim()
         ? `\n\n## Reference\nBackground from whoever placed this call, to explain an item properly when the caller asks what it is about. Never read it out, and never read its ids or numbers aloud.\n\n${opts.reference.trim()}`
         : "") +
@@ -606,8 +633,10 @@ async function placeCall(req: Request, env: Env, origin: string): Promise<Respon
   const gate = await requireCredit(env, s.phone);
   if (gate instanceof Response) return gate;
 
-  const { prompt, at, hold, to, reference, items } = (await req.json().catch(() => ({}))) as {
+  const { prompt, at, hold, to, reference, items, serve } = (await req.json().catch(() => ({}))) as {
     prompt?: string;
+    /** The placing session answers the voice's lookups during the call. */
+    serve?: boolean;
     /** Background the voice explains from when asked (`--brief-file`). */
     reference?: string;
     /** A brief in parts (`--brief-file` with headings): a voice per item,
@@ -703,6 +732,7 @@ async function placeCall(req: Request, env: Env, origin: string): Promise<Respon
     queued: false,
     reference,
     ...brief,
+    served: serve === true,
   });
   if (!result.ok) return fail(result.status, result.error);
 

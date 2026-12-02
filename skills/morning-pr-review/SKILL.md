@@ -192,6 +192,10 @@ Record tickets with no PR and PRs with no ticket; both are findings.
 
 ### 4. Read enough code to be right
 
+Read `.agents/call-context.md` first, if the repo has one: what earlier calls
+had to look up during the call, and so what to gather now (the `call` skill
+keeps it).
+
 Do not summarise a diff you have not read. For the 4–6 items that will earn a
 page or a decision:
 

@@ -1618,16 +1618,50 @@ async function call(args: string[]): Promise<void> {
     return;
   }
 
+  // Placed from Claude Code, this session waits on the call anyway: it
+  // answers the voice's lookups in forks of itself, which hold everything it
+  // gathered for the brief. Read-only, and the voice asks the caller first.
+  const sessionId = args.includes("--no-serve") ? undefined : process.env.CLAUDE_CODE_SESSION_ID || undefined;
   const { callId } = await api<{ callId: string }>(cfg.apiUrl, "/calls", {
     method: "POST",
-    body: { prompt, reference, items },
+    body: { prompt, reference, items, serve: !!sessionId },
     token: cfg.token,
   });
 
   if (!asJson) {
     console.log(`${c.green("→")} calling ${c.bold(cfg.phone)} ${c.dim(`(${callId})`)}`);
-    console.log(c.dim("  pick up — the agent opens by disclosing it is an AI\n"));
+    console.log(c.dim("  pick up — the agent opens by disclosing it is an AI"));
+    if (sessionId) console.log(c.dim("  lookups during the call run in forks of this session, read-only, after the caller says yes"));
+    console.log("");
   }
+  // A fork of a long session is slow and dear: one lookup in a fork of a
+  // session far past the limit cost $59 (2 Dec). Past it, a fresh run gets
+  // the call's own brief instead, as the watcher does.
+  const tokens = sessionId ? contextTokens(sessionId, process.cwd()) : null;
+  const forkRequests = !!sessionId && (tokens ?? 0) <= (args.includes("--fork") ? Infinity : 150_000);
+  const callBrief = [
+    `This session placed a phone call to its user with this agenda: ${prompt}`,
+    reference ?? "",
+    ...(items ?? []).map((it) => `## ${it.title}\n${it.detail}`),
+  ]
+    .filter(Boolean)
+    .join("\n\n")
+    .slice(0, 60_000);
+  const served = sessionId
+    ? serveLiveCall({
+        apiUrl: cfg.apiUrl,
+        token: cfg.token,
+        callId,
+        cwd: process.cwd(),
+        sessionId,
+        cli: process.argv[1],
+        // Never on stdout under --json: the caller parses it.
+        log: (line) => (asJson ? console.error(`  ${line}`) : console.log(c.dim(`  ${line}`))),
+        forkRequests,
+        background: forkRequests ? undefined : callBrief,
+        mode: "restricted",
+      }).catch(() => [] as ForkResult[])
+    : Promise.resolve([] as ForkResult[]);
 
   // Poll rather than hold a socket open: the Worker learns the call ended from
   // Telnyx's status webhook, so all we do here is wait for it to say so.
@@ -1652,9 +1686,11 @@ async function call(args: string[]): Promise<void> {
   }
 
   if (!result) die(lastStatus === "answered" ? "gave up after 3 hours on a call that never ended" : "not answered after 15 minutes");
+  // Each one is a fact the brief lacked: the call skill learns from them.
+  const handoffs = await Promise.race([served, sleep(30_000).then(() => [] as ForkResult[])]);
 
   if (asJson) {
-    console.log(JSON.stringify(result, null, 2));
+    console.log(JSON.stringify({ ...result, handoffs }, null, 2));
     return;
   }
 
@@ -1673,6 +1709,13 @@ async function call(args: string[]): Promise<void> {
   );
 
   printTranscript(transcript);
+  if (handoffs.length) {
+    console.log(`\n${c.bold("looked up during the call")} ${c.dim("— each one was missing from the brief")}`);
+    for (const r of handoffs) {
+      console.log(`  ${r.ok ? c.green("✓") : c.red("✗")} ${r.request}`);
+      console.log(`    ${c.dim(r.answer)}`);
+    }
+  }
 }
 
 function printTranscript(transcript: Array<{ role: string; text: string }>, meeting = false): void {
@@ -1939,6 +1982,8 @@ ${c.bold("Call options")}
   --at [HH:MM]         park the brief instead of dialling now. Bare --at uses
                        your configured call time
   --hold               park it with no time at all — it waits until you ring in
+  --no-serve           do not answer the voice's lookups from this session
+                       (placed from Claude Code, it does by default)
   --brief-file <file>  background the voice explains items from when asked
                        (up to 36000 chars); keep the prompt itself the short,
                        spoken agenda. With "## " headings it is a brief in

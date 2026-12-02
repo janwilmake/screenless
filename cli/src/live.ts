@@ -540,6 +540,9 @@ export async function serveLiveCall(o: {
   log: (line: string) => void;
   /** What the voice should know at once, from the watcher's brief (A/B). */
   brief?: string;
+  /** For a fresh run only, never sent to the voice: a placed call's voice
+   *  already holds its brief. */
+  background?: string;
   /** Also have a fork of the session brief the voice in its own words (C). */
   forkBrief?: boolean;
   /** Run each request in a fork of the session. Off for a session too long
@@ -662,7 +665,7 @@ export async function serveLiveCall(o: {
       const p = runFork(h, {
         cwd: o.cwd,
         sessionId: o.forkRequests === false ? undefined : o.sessionId,
-        background: [o.brief, summary && `The session's own summary: ${summary}`].filter(Boolean).join("\n\n"),
+        background: [o.brief, o.background, summary && `The session's own summary: ${summary}`].filter(Boolean).join("\n\n"),
         cli: o.cli,
         callId: o.callId,
         mode: hMode,
