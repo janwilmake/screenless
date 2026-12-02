@@ -1,6 +1,6 @@
 ---
 name: call-when-afk
-description: Ask blocking questions by phone while the user is away from the keyboard. Use whenever the user says they will be AFK, away, stepping out, offline, on a walk, in a meeting, "call me if you need me", or otherwise unreachable — for the rest of the session, instead of stopping the turn with a question, place a `screenless call` with the question and continue when the answer comes back.
+description: Ask blocking questions by phone while the user is away from the keyboard. Use whenever the user says they will be AFK, away, stepping out, offline, on a walk, in a meeting, "call me if you need me", or otherwise unreachable — for the rest of the session, instead of stopping the turn with a question, place a `screenless call` with the question and continue when the answer comes back. Also use whenever a session places a `screenless call` with decisions for the user, above all with a `--brief-file`: how long a brief may be and how to split it into items.
 ---
 
 # call-when-afk
@@ -63,6 +63,39 @@ question, last:
 
 The assistant on the call has no tools and takes no action; it only relays your
 question and collects their answer. You are the one who acts on it, here.
+
+## When the decisions need context: `--brief-file`
+
+The prompt is what the voice says; it cannot look anything up during the
+call. Everything it should be able to answer — "why", "who asked", "what
+does the diff change" — goes in a file:
+
+```bash
+screenless call "<the short spoken agenda>" --brief-file brief.md --json
+```
+
+- **One block of background**, no `## ` headings: up to 36,000 characters,
+  one voice holds all of it. Enough for a few decisions.
+- **A brief in items**, for many decisions or a lot of context each: every
+  `## ` heading starts an item, and each item gets a voice of its own that
+  knows only that item, so no item's detail crowds out another's. 2 to 30
+  items, up to 40,000 characters each.
+  - **The heading is said aloud** ("Next up: <heading>") and is how the
+    caller asks for an item, so write a short spoken title: "Loxo index on
+    production", not "HYR2-3390 / PR #3557 (prod)".
+  - **Open each section with the decision**: the question, the options and
+    your recommendation, in two or three sentences. The voice starts from
+    that, and the caller can answer it in one word.
+  - **Then everything about that item and nothing else**: the ticket, the
+    discussion, the relevant diff, related tickets and who asked. The voice
+    on this item cannot see any other section, so a fact that two items
+    need goes in both.
+  - **Text above the first heading is shared** by every voice, at most
+    8,000 characters: who you are calling and why, how to run the call, what
+    happened before it. Keep the per-item facts out of it.
+  - **Order the sections as the call should go**, hardest first. The caller
+    can still skip or jump to any item by name.
+- A brief file only works on a call placed now, not with `--at` or `--hold`.
 
 ## When the call does not connect
 
