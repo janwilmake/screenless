@@ -1131,11 +1131,9 @@ async function getCall(callId: string, req: Request, env: Env): Promise<Response
     if (!me || record.initiatedBy !== me.id) return fail(403, "not your call");
   }
 
-  const done = record.status === "completed" || record.status === "failed";
-  if (!done) return json({ callId, status: record.status, done: false });
-
-  // Served from our own copy: the Telnyx conversation was deleted when the call
-  // ended, so this record is the only transcript that still exists.
+  // Served from our own copy, also while the call runs: the Telnyx
+  // conversation is deleted when it ends, so this record is the only
+  // transcript there is.
   return json(callPayload(callId, record));
 }
 
