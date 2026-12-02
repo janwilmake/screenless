@@ -723,6 +723,18 @@ export async function staleInboundCalls(
   return (res.results ?? []).map((row) => ({ id: String(row.id), record: rowToCall(row) }));
 }
 
+/** Outbound calls still open some time after they were placed: candidates
+ *  for the sweep that closes a call whose end nobody reported. */
+export async function openOutboundCalls(
+  env: Env,
+  olderThan: number,
+): Promise<Array<{ id: string; record: CallRecord }>> {
+  const res = await env.DB.prepare(
+    "SELECT * FROM calls WHERE (inbound IS NULL OR inbound = 0) AND status IN ('initiated','ringing','answered') AND created_at < ?",
+  ).bind(olderThan).all<Record<string, unknown>>();
+  return (res.results ?? []).map((row) => ({ id: String(row.id), record: rowToCall(row) }));
+}
+
 /* ---------------------------------------------------------------- watchers */
 
 export interface WatcherInfo {

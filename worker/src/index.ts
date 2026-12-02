@@ -1048,6 +1048,33 @@ async function sweepStaleInbound(env: Env): Promise<number> {
   return n;
 }
 
+/** A call nobody has said a word on for this long is over. */
+const SILENT_CALL_MS = 15 * 60_000;
+
+/**
+ * Closes outbound calls whose end was never reported: on 2 Dec a SIP call's
+ * Durable Object was cut at 15 minutes without a close event, and the call
+ * sat at `answered` for hours, its transcript unreachable and `transcript
+ * --wait` blocked. Over once its last line is 15 minutes old: ended then,
+ * billed for what was said, and handed on like any finished call.
+ */
+async function sweepSilentCalls(env: Env): Promise<number> {
+  let n = 0;
+  for (const { id, record } of await db.openOutboundCalls(env, Date.now() - SILENT_CALL_MS)) {
+    const lines = record.transcript ?? [];
+    const at = lines.length ? lines[lines.length - 1].at : undefined;
+    const last = at ? Date.parse(at) : record.createdAt;
+    if (!Number.isFinite(last) || Date.now() - last < SILENT_CALL_MS) continue;
+    record.status = lines.length ? "completed" : "failed";
+    record.endedAt = last;
+    await saveCall(env, id, record);
+    await afterCallEnded(env, id, record);
+    console.log("closed a silent call", id, record.status);
+    n += 1;
+  }
+  return n;
+}
+
 function callPayload(callId: string, record: CallRecord) {
   const done = record.status === "completed" || record.status === "failed";
   return {
@@ -1058,7 +1085,9 @@ function callPayload(callId: string, record: CallRecord) {
     ...(record.voicemail ? { voicemail: true } : {}),
     ...(record.requestText ? { requestText: record.requestText } : {}),
     durationSecs: record.endedAt ? Math.round((record.endedAt - record.createdAt) / 1000) : null,
-    transcript: done ? record.transcript ?? [] : undefined,
+    // While the call runs, what was said so far: a caller that lost its link
+    // mid-call can still read it.
+    transcript: record.transcript ?? [],
   };
 }
 
@@ -2195,6 +2224,7 @@ export default {
     }
     await sweepBriefs(env);
     const stale = await sweepStaleInbound(env).catch(() => 0);
+    await sweepSilentCalls(env).catch((err) => console.error("silent call sweep failed", (err as Error).message));
     await chat.sweepChatMedia(env).catch((err) => console.error("chat media sweep failed", (err as Error).message));
     if (stale) console.log(`closed ${stale} stale inbound call(s)`);
     // KV gave TTLs for free; in D1 they are this one broom.

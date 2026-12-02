@@ -138,6 +138,16 @@ const BARGE_FRAMES = 6;
 const RESTRICTED_NOTE =
   "This call is restricted. Their session can look things up and answer questions during the call, but anything that sends, changes, pushes or deploys waits for the session after the call. When a result says so, tell the caller it is queued for after the call.";
 
+/**
+ * How often a SIP call's sideband is opened again, from an alarm. Everything
+ * an outgoing WebSocket does belongs to the invocation that opened it, and
+ * that invocation is cut at 15 minutes of wall time: on 2 Dec a 16-minute
+ * call died at 901 s in, mid-agenda, with no close event, so nothing marked
+ * it over. A fresh socket from a fresh invocation every 10 minutes keeps the
+ * call alive; the old one is closed once the new one is open.
+ */
+const SIDEBAND_REFRESH_MS = 10 * 60_000;
+
 export class LiveCall {
   /** GPT-Live's WebSocket. */
   private ws: WebSocket | null = null;
@@ -1117,7 +1127,7 @@ export class LiveCall {
       out.push({
         type: "session.thinking.append",
         delegation_id: null,
-        content: `${i ? "(continued) " : "Background on the session, from its terminal: "}${all.slice(i, i + 1600)}`,
+        content: `${i ? "(continued) " : ""}${all.slice(i, i + 1600)}`,
       });
     return out;
   }

@@ -62,19 +62,30 @@ interface ApiOptions {
   token?: string;
 }
 
+/** A GET that cannot reach the line is tried again, for about a minute: on
+ *  2 Dec one blip right after pickup ended `screenless call`, and the
+ *  session never got the transcript of the 16-minute call it had placed.
+ *  Never a POST, which may already have placed a call or sent a message. */
+const GET_RETRIES_MS = [1000, 2000, 4000, 8000, 15000, 30000];
+
 async function api<T>(base: string, path: string, o: ApiOptions = {}): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(`${base}${path}`, {
-      method: o.method ?? "GET",
-      headers: {
-        "Content-Type": "application/json",
-        ...(o.token ? { Authorization: `Bearer ${o.token}` } : {}),
-      },
-      body: o.body === undefined ? undefined : JSON.stringify(o.body),
-    });
-  } catch (err) {
-    return die(`could not reach ${base} — ${(err as Error).message}`);
+  let res: Response | undefined;
+  const method = o.method ?? "GET";
+  for (let attempt = 0; !res; attempt++) {
+    try {
+      res = await fetch(`${base}${path}`, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          ...(o.token ? { Authorization: `Bearer ${o.token}` } : {}),
+        },
+        body: o.body === undefined ? undefined : JSON.stringify(o.body),
+      });
+    } catch (err) {
+      const wait = method === "GET" ? GET_RETRIES_MS[attempt] : undefined;
+      if (wait === undefined) return die(`could not reach ${base} — ${(err as Error).message}`);
+      await new Promise((r) => setTimeout(r, wait));
+    }
   }
 
   const text = await res.text();
@@ -1619,7 +1630,7 @@ async function call(args: string[]): Promise<void> {
   }
 
   if (result.voicemail) {
-    console.log(`\n${c.red("✗")} voicemail answered — hung up, nothing said; the brief is back on the shelf and tonight's run refreshes it`);
+    console.log(`\n${c.red("✗")} voicemail answered — hung up before anything was said into it`);
     exit(1);
   }
   if (result.status === "failed") {
@@ -1664,22 +1675,25 @@ async function transcript(args: string[]): Promise<void> {
   // The loop typically wakes while the call is still in progress, so waiting
   // is the common case rather than the exception.
   const wait = args.includes("--wait");
+  // A call id reads that call, as `screenless call` printed it; none, the latest.
+  const id = args.find((a) => !a.startsWith("--"));
   const since = Date.now();
 
   for (;;) {
-    const result = await api<CallStatus>(cfg.apiUrl, "/calls/latest", { token: cfg.token });
+    const result = await api<CallStatus>(cfg.apiUrl, id ? `/calls/${encodeURIComponent(id)}` : "/calls/latest", { token: cfg.token });
     if (result.done || !wait) {
       if (asJson) {
         console.log(JSON.stringify(result, null, 2));
         return;
       }
       if (!result.done) {
+        // What was said so far, from a Worker that sends it while the call runs.
+        if (result.transcript?.length) printTranscript(result.transcript);
         console.log(c.dim(`call ${result.status}... (use --wait to block until it ends)`));
         return;
       }
       if (result.status === "failed") {
-        console.log(`${c.red("✗")} the last call did not connect`);
-        console.log(c.dim(`  the brief is back on the shelf — tomorrow's call covers it`));
+        console.log(`${c.red("✗")} the call did not connect`);
         exit(1);
       }
       printTranscript(result.transcript ?? []);
@@ -1876,7 +1890,8 @@ ${c.bold("Usage")}
   screenless team invite <emails…|--file f>  invite people; each verifies their own phone
   screenless team level [<email> <level>]    who may do what when they call a
                                              teammate's session (--default <level>)
-  screenless transcript [--wait] [--json]    what was decided on the last call
+  screenless transcript [callId] [--wait] [--json]
+                                             what was decided on a call (default: the last)
   screenless wait [--once|--peek]            block until tonight's run is due
   screenless settings [--at HH:MM]           when the morning call goes out
   screenless init [path]                     configure a repo for the loop
