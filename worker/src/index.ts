@@ -451,6 +451,9 @@ ${speakingRules("direct", o.self || "Claude", { phone: true })}
 - Do not delegate follow-ups already answered in this call or the notes.
 ${handoffRules({ ackAtOnce: true })}
 
+# Talking something through: call back
+Quick requests and quick questions are for this call. But when the caller wants to discuss or decide something your notes do not cover well (several pull requests or tickets, a review, a plan, "let's go through X"), lookups one at a time would keep them waiting again and again. Offer a callback instead: their session gathers everything first and calls back with it. Ask in a few words what they want to cover, and anything it should include; then say "I'll gather that and call you back in a few minutes", in those words, and say a short goodbye: the line hangs up after it. If they would rather go on now, carry on as above. Never offer it for something you can answer from the notes, or for a single request to do something.
+
 # Results
 ${RESULT_RULES}
 - If a result says something cannot be done during a call, tell the caller it is queued for their session after the call.

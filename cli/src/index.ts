@@ -822,6 +822,19 @@ function printWatchCall(call: WatchCall, asJson: boolean, live: ForkResult[] = [
     printTranscript(call.transcript ?? [], call.kind === "meeting");
   }
 
+  // The voice offered to call back once the session has gathered what the
+  // caller wants to discuss: the session's next job is that call.
+  const promised = (call.transcript ?? []).some((l) => l.role === "assistant" && /\b(call|ring) you back\b/i.test(l.text));
+  if (promised && call.caller.you) {
+    console.log(`\n${c.bold("callback promised")} ${c.dim("— the caller expects a call within minutes")}`);
+    console.log(
+      c.dim(
+        "  Gather what they asked to discuss (the call skill, \"Before you dial\"), write it as a --brief-file\n" +
+          "  in items, and place it with `screenless call`. Re-arm the watcher first.",
+      ),
+    );
+  }
+
   if (live.length) {
     console.log(`\n${c.bold("handled live during the call")} ${c.dim("— by forks of this session; do not redo these")}`);
     for (const r of live) {

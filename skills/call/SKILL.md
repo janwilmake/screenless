@@ -11,12 +11,16 @@ action: it relays your questions and collects the answers, and you act on them
 here. It is how a session gets a decision from someone who is not looking at
 the terminal.
 
-Two ways in:
+Three ways in:
 
 - **Asked for.** The user says "call me about these", "/call", or wants to
   decide a batch of things by phone: the stale tickets, the PRs waiting on
   them. Place one call with all of it, and when it is more than a question or
   two, give the voice a brief (see *`--brief-file`* below).
+- **Called back.** The user rang the line to talk something through, and the
+  voice promised a callback once this session had gathered it (the watcher
+  prints `callback promised`). The user is waiting for it: gather, then
+  call within minutes.
 - **Away from the keyboard.** The user says they are stepping out but want the
   work to keep going. Normally, when you hit something only they can decide,
   you end the turn and wait; they cannot answer a terminal they are not

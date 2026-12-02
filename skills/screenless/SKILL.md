@@ -217,6 +217,19 @@ You reach a tick two ways: the watcher exited because a call arrived (a
    repo's `.agents/call-context.md` as the `call` skill describes (*After the
    call*): the kind of context, never the answer.
 
+   **A promised callback** (the watcher prints `callback promised`): the
+   caller rang in to talk something through, and the voice told them their
+   session would gather it and call back in a few minutes. That call is now
+   this session's first job, and the point of it is a conversation with no
+   lookups. Re-arm the watcher, mark the call done, then follow the `call`
+   skill: gather everything the topic needs (*Before you dial*, starting
+   from `.agents/call-context.md`), write it as a `--brief-file` in items
+   when it covers more than one thing, and place it with `screenless call`.
+   Aim to ring within about five minutes; if gathering would take much
+   longer, call with what you have and say what is still coming. As the
+   chief, when the topic is another session's work, send that session the
+   caller's words and ask it to place the call, since it holds the context.
+
    Finish with `screenless done <callId>` — only after the work (or the refusal)
    actually ran. Left unmarked, the same call is handed out again rather than
    lost.
