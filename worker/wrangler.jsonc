@@ -128,8 +128,9 @@
     "TEST_RING_AS": "+31681904650",
 
     // Recall.ai's region: the meeting bot's API lives per region, and the key
-    // belongs to one. Hyre's account for now (session 18).
-    "RECALL_REGION": "us-west-2"
+    // belongs to one. Wilmake's own account in Frankfurt, so meeting audio
+    // stays in the EU and is billed apart from Hyre's (2 Dec).
+    "RECALL_REGION": "eu-central-1"
   },
 
   // SQLite-backed because new DO classes require it.

@@ -255,8 +255,15 @@ there, its `prep-meeting` plugs into screenless prep when present.
   a one-off run that has ended); what was settled in the call wins over
   notes that lag.
 
-Open: OpenAI's answer on EU residency and inbound SIP; a new Recall key and
-the agenda test in a real meeting; whether SIP
+- 2 Dec: Recall answered 401: the screenless key was gone from Hyre's
+  us-west-2 account. Jan: "api semes invalid lets fix that". Offered a key in
+  the Hyre AI workspace; Jan chose a separate workspace instead, then asked
+  "wait, cant it be in EU region?". Jan signed in to Recall's eu-central-1
+  (his own account, Wilmake B.V.); the key lives there and RECALL_REGION is
+  eu-central-1, so meeting audio stays in the EU and Hyre does not pay for it.
+
+Open: OpenAI's answer on EU residency and inbound SIP; the agenda test in a
+real meeting with the EU Recall key; whether SIP
 straight from Telnyx to OpenAI cuts the ~0.55 s phone path; standby seen
 working in a meeting. Whether GPT-Live keeps quiet on an unwatched ring-in the way
 Realtime's no-auto-response mode forced it to.
