@@ -72,6 +72,10 @@ export interface LiveConfig {
   callSid: string;
   /** Test rings only: the one watcher repo allowed to serve this call. */
   onlyRepo?: string;
+  /** Reference from whoever placed the call (`screenless call --brief-file`):
+   *  given to the voice as background, to explain items from when asked,
+   *  while the spoken agenda stays in the instructions. */
+  reference?: string;
   /** The line dialled this call (a ring-back, an outbound brief), so a
    *  mailbox may answer it: a greeting heard early hangs up. */
   placed?: boolean;
@@ -269,7 +273,29 @@ export class LiveCall {
     this.userId = this.cfg.userId;
     this.sipSession = sessionId;
     this.liveModel = this.env.OPENAI_LIVE_MODEL || "gpt-live-1";
-    return (await this.attachSideband()) ? new Response("ok") : new Response("no sideband", { status: 502 });
+    if (!(await this.attachSideband())) return new Response("no sideband", { status: 502 });
+    this.addReference();
+    await this.state.storage.setAlarm(Date.now() + SIDEBAND_REFRESH_MS);
+    return new Response("ok");
+  }
+
+  /** A SIP call's sideband, opened again before the invocation holding the
+   *  current one runs out (`SIDEBAND_REFRESH_MS`). */
+  async alarm(): Promise<void> {
+    if (!this.sipSession || this.ended) return;
+    const old = this.ws;
+    if (!(await this.attachSideband())) {
+      // The session is gone: the call ended while nobody was told.
+      console.log("sip sideband refresh failed: call over", this.ourCallId);
+      return void (await this.finish("phone"));
+    }
+    try {
+      old?.close(1000, "refreshed");
+    } catch {
+      /* already closed */
+    }
+    log({ ev: "sip sideband refreshed", call: this.ourCallId });
+    await this.state.storage.setAlarm(Date.now() + SIDEBAND_REFRESH_MS);
   }
 
   private async attachSideband(): Promise<boolean> {
@@ -309,6 +335,7 @@ export class LiveCall {
     this.ourCallId = callId;
     this.userId = cfg.userId;
     this.cfg = cfg;
+    this.addReference();
     // Back after the grace ran out: the call was still going after all.
     this.ended = false;
     if (this.phoneGoneTimer) clearTimeout(this.phoneGoneTimer);
@@ -1115,12 +1142,28 @@ export class LiveCall {
     const { text } = (body ?? {}) as { text?: string };
     if (typeof text !== "string" || !text.trim()) return new Response("bad context", { status: 400 });
     if (this.ended) return Response.json({ ok: false, ended: true });
-    const all = text.trim().slice(0, 12_000);
-    this.notes.push(all);
-    for (const m of this.noteMessages(all)) (this.live ? (x: unknown) => this.send(x) : (x: unknown) => this.earlyNotes.push(x))(m);
+    this.addNotes(`Background on the session, from its terminal: ${text.trim().slice(0, 12_000)}`);
     return Response.json({ ok: true });
   }
 
+  /** The placer's reference, once per call, before the voice speaks. */
+  private referenceGiven = false;
+  private addReference(): void {
+    const ref = this.cfg?.reference?.trim();
+    if (!ref || this.referenceGiven) return;
+    this.referenceGiven = true;
+    this.addNotes(
+      `Reference for this call from whoever placed it. Use it to explain an item properly when the caller asks what it is about; never read it out, and never read its ids or numbers aloud: ${ref}`,
+    );
+  }
+
+  /** Notes the voice keeps in mind, also after a restart. */
+  private addNotes(all: string): void {
+    this.notes.push(all);
+    for (const m of this.noteMessages(all)) (this.live ? (x: unknown) => this.send(x) : (x: unknown) => this.earlyNotes.push(x))(m);
+  }
+
+  /** Split under the ~500-token cap of one append. */
   private noteMessages(all: string): unknown[] {
     const out: unknown[] = [];
     for (let i = 0; i < all.length; i += 1600)

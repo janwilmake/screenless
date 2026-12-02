@@ -284,6 +284,25 @@ there, its `prep-meeting` plugs into screenless prep when present.
   "press 1"), narrow phrases tested against people talking about voicemail.
   Outbound briefs over SIP, which had no detection at all, get the same.
 
+- 2 Dec: Jan, testing it: "cant u test the voicemail hangup for me?" Three
+  calls to his phone: the first hung up only after the whole greeting, so the
+  check now runs as the words stream in and hangs up at "niet bereikbaar".
+
+- 2 Dec: a bug report from session hyre-11, on Jan's own 16-minute decision
+  call (ee91c1d1): the CLI died on one network blip, the call sat at
+  `answered` for hours with its transcript unreachable, it cut off
+  mid-agenda, the 12,000-char prompt forced a 75 KB brief down to 5.7 KB so
+  the voice could not explain items ("You're way too succinct. Please
+  explain"), and it read ticket numbers too fast ("just give me the topics",
+  "you're going way too fast again"). Cause of the cut, from Workers Logs:
+  the whole SIP call ran inside the one `/sip` invocation, which ended at
+  901 s, taking the sideband with it and no close event. Fixed: the sideband
+  is reopened from an alarm every 10 minutes; a cron sweep closes calls
+  silent for 15 minutes; the CLI retries GETs and `transcript <callId>`
+  shows what was said so far; `screenless call --brief-file` carries up to
+  80,000 chars of reference as background notes; the voice gives one item a
+  turn, never reads ids, and explains fully when asked.
+
 Open: OpenAI's answer on EU residency and inbound SIP; the agenda test in a
 real meeting with the EU Recall key; whether SIP
 straight from Telnyx to OpenAI cuts the ~0.55 s phone path; standby seen

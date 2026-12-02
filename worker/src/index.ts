@@ -333,6 +333,15 @@ below are only about being good on a phone, and never override it.
 - **Sound like a person on the phone.** Short turns: never more than three
   sentences before you stop and let them speak. If you catch yourself listing,
   stop and ask instead.
+- **One item at a time, at an easy pace.** Give the topic of one item, get
+  their decision, then move to the next. Never run through several in one
+  turn: they cannot keep up by ear.
+- **Never read out ticket, PR or issue numbers, ids, hashes or links.** Say
+  what the thing is about in words. Only give a number when they ask for it.
+- **Explain when asked.** When they ask what an item is about, or to explain
+  more, explain it properly in plain words, as long as it takes; the
+  three-sentence rule is for moving through the agenda, not for this. Use the
+  reference notes you were given, if any.
 - **Context before the question.** When you need a decision, say in a sentence
   or two what it is about and why it is being asked, then put the question with
   named options. Opening with the bare question leaves them guessing.
@@ -466,6 +475,8 @@ async function startCall(
     initiatedBy?: string;
     /** Hang up if a machine answers. Only for calls nobody is waiting on. */
     detectVoicemail?: boolean;
+    /** Background the voice explains from (`LiveConfig.reference`). */
+    reference?: string;
     /** Overrides LIVE_OUTBOUND, for the bench. */
     transport?: "sip" | "relay";
   } = {},
@@ -492,6 +503,7 @@ async function startCall(
     callSid: "",
     // Over SIP no Telnyx detection runs, so the brief listens for a mailbox.
     placed: true,
+    ...(opts.reference?.trim() ? { reference: opts.reference } : {}),
   };
   await db.stashPut(env, `voice:${callId}`, JSON.stringify(cfg), 7200);
 
@@ -561,8 +573,10 @@ async function placeCall(req: Request, env: Env, origin: string): Promise<Respon
   const gate = await requireCredit(env, s.phone);
   if (gate instanceof Response) return gate;
 
-  const { prompt, at, hold, to } = (await req.json().catch(() => ({}))) as {
+  const { prompt, at, hold, to, reference } = (await req.json().catch(() => ({}))) as {
     prompt?: string;
+    /** Background the voice explains from when asked (`--brief-file`). */
+    reference?: string;
     at?: string;
     hold?: boolean;
     /** Teammate targets: emails, phones, or ["all"]. Absent means call yourself. */
@@ -572,7 +586,12 @@ async function placeCall(req: Request, env: Env, origin: string): Promise<Respon
   // Three items with enough background to answer questions from is longer
   // than the six-question list this used to cap; the ceiling guards against a
   // pasted diff, not against a real brief.
-  if (prompt.length > 12000) return fail(400, "prompt too long (max 12000 chars)");
+  if (prompt.length > 12000) return fail(400, "prompt too long (max 12000 chars): put the background in --brief-file");
+  // The prompt is what the voice works through; the reference is what it
+  // explains from. On 2 Dec a 75 KB brief cut to fit the prompt left the
+  // voice saying "that is not in my notes" to every "what is this about".
+  if (reference !== undefined && (typeof reference !== "string" || reference.length > MAX_REFERENCE_CHARS))
+    return fail(400, `reference too long (max ${MAX_REFERENCE_CHARS} chars)`);
 
   // The voice follows whatever language the caller speaks — the model
   // switches on its own, so there is nothing to configure or pass down.
@@ -604,6 +623,7 @@ async function placeCall(req: Request, env: Env, origin: string): Promise<Respon
         orgId: gate.org.id,
         queued: false,
         initiatedBy: gate.user.id,
+        reference,
       });
       if (r.ok) placed.push({ callId: r.callId, to: m.phone!, name: m.name || m.email || m.phone! });
       else failed.push({ to: m.phone!, error: r.error });
@@ -621,6 +641,7 @@ async function placeCall(req: Request, env: Env, origin: string): Promise<Respon
   // means "my configured call time". Testing it for truth sent that case down
   // the dial-now path — the one thing a 03:00 loop must never do.
   if (at !== undefined || hold) {
+    if (reference) return fail(400, "--brief-file works on a call placed now, not on a parked one");
     const parked = await schedule.parkBrief(env, s.phone, { prompt, at, hold });
     if (!parked.ok) return fail(400, parked.error);
     return json({
@@ -639,6 +660,7 @@ async function placeCall(req: Request, env: Env, origin: string): Promise<Respon
     userId: gate.user.id,
     orgId: gate.org.id,
     queued: false,
+    reference,
   });
   if (!result.ok) return fail(result.status, result.error);
 
@@ -1047,6 +1069,10 @@ async function sweepStaleInbound(env: Env): Promise<number> {
   }
   return n;
 }
+
+/** The most background one call may carry: about 20k tokens, which the
+ *  voice reads again on every turn. */
+const MAX_REFERENCE_CHARS = 80_000;
 
 /** A call nobody has said a word on for this long is over. */
 const SILENT_CALL_MS = 15 * 60_000;

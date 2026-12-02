@@ -1483,8 +1483,20 @@ async function call(args: string[]): Promise<void> {
   if (!cfg) die("not set up yet — run `screenless setup`");
   if (cfg.expiresAt * 1000 < Date.now()) die("session expired — run `screenless setup` again");
 
-  const prompt = args.find((a) => !a.startsWith("--"));
-  if (!prompt) die('usage: screenless call "your prompt here" [--to <email|all>] [--at HH:MM]');
+  // A flag's value is not the prompt, whichever order they come in.
+  const valued = ["--at", "--to", "--brief-file"];
+  const prompt = args.find((a, i) => !a.startsWith("--") && !valued.includes(args[i - 1]));
+  if (!prompt) die('usage: screenless call "your prompt here" [--brief-file <file>] [--to <email|all>] [--at HH:MM]');
+
+  // The agenda stays in the prompt, short enough to speak; the file is what
+  // the voice explains from when asked "what is this about?".
+  const briefFile = argFlag(args, "--brief-file");
+  let reference: string | undefined;
+  if (briefFile) {
+    const { readFile } = await import("node:fs/promises");
+    reference = await readFile(briefFile, "utf8").catch((err) => die(`cannot read ${briefFile}: ${(err as Error).message}`));
+    if (reference.length > 80_000) die(`${briefFile} is ${reference.length} chars; the voice takes at most 80000`);
+  }
 
   const asJson = args.includes("--json");
   const at = argFlag(args, "--at");
@@ -1503,7 +1515,7 @@ async function call(args: string[]): Promise<void> {
       failed: Array<{ to: string; error: string }>;
     }>(cfg.apiUrl, "/calls", {
       method: "POST",
-      body: { prompt, to },
+      body: { prompt, to, reference },
       token: cfg.token,
     });
 
@@ -1591,7 +1603,7 @@ async function call(args: string[]): Promise<void> {
 
   const { callId } = await api<{ callId: string }>(cfg.apiUrl, "/calls", {
     method: "POST",
-    body: { prompt },
+    body: { prompt, reference },
     token: cfg.token,
   });
 
@@ -1910,6 +1922,9 @@ ${c.bold("Call options")}
   --at [HH:MM]         park the brief instead of dialling now. Bare --at uses
                        your configured call time
   --hold               park it with no time at all — it waits until you ring in
+  --brief-file <file>  background the voice explains items from when asked
+                       (up to 80000 chars); keep the prompt itself the short,
+                       spoken agenda. Not with --at or --hold
   --json               emit the raw result instead of a formatted transcript
 
   With no --to, the call is to your own verified number. Teammate calls only
