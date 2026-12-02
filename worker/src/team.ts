@@ -1,6 +1,8 @@
 /**
  * The team page: one HTML page at screenless.sh/team, served by this Worker
- * via a route on the site's zone, plus the /team/api it talks to.
+ * via a route on the site's zone, plus the /team/api it talks to. Signed out,
+ * the same page answers at /login: that is the address the CLI opens, so the
+ * first thing a person sees says it is a sign-in, not an empty team (2 Dec).
  *
  * One page, deliberately. Sign-in, the roster, invites, the accept flow and
  * the billing tab are states of the same document, switched client-side — an
@@ -437,7 +439,7 @@ async function handleApi(req: Request, env: Env, path: string, method: string): 
 /* -------------------------------------------------------------------- page */
 
 export async function handle(req: Request, env: Env, path: string, method: string): Promise<Response | null> {
-  if (path === "/team" && method === "GET") return page(env);
+  if ((path === "/team" || path === "/login") && method === "GET") return page(env);
   if (path.startsWith("/team/api")) return handleApi(req, env, path, method);
   return null;
 }
@@ -573,6 +575,9 @@ function boot() {
 function load() {
   api('/me').then(function (me) {
     S.me = me;
+    // Signed in: the page is the team, whichever address opened it.
+    if (location.pathname === '/login') history.replaceState(null, '', '/team' + location.search);
+    document.title = 'screenless \\u2014 team';
     // Back from Stripe Checkout: the billing tab confirms the payment.
     if (me.isAdmin && /[?&](plan|topup)=done/.test(location.search)) return loadBilling();
     renderMain();
@@ -582,17 +587,23 @@ function load() {
 /* ---------------- sign in ---------------- */
 
 function renderLogin(sent, email) {
+  // Signed out: the page is the sign-in, so the address and tab say so.
+  if (location.pathname !== '/login') history.replaceState(null, '', '/login' + location.search);
+  document.title = 'screenless \\u2014 sign in';
   document.getElementById('orgcrumb').textContent = '';
   document.getElementById('whoami').textContent = '';
   app.innerHTML =
     '<div class="card" style="max-width:430px">' +
-    '<h1>Team</h1>' +
+    '<h1>Sign in</h1>' +
     (sent
-      ? '<p>A sign-in code is on its way to <strong>' + esc(email) + '</strong>.</p>' +
-        '<div class="form-inline"><input id="code" inputmode="numeric" placeholder="6-digit code" size="10">' +
+      ? '<p>If <strong>' + esc(email) + '</strong> has a screenless account, a 6-digit code is on its way. ' +
+        'Enter it here; it works for 15 minutes.</p>' +
+        '<div class="form-inline"><input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code" size="10">' +
         '<button class="act" id="go">Sign in</button></div>'
-      : '<p class="dim">Manage who can call your team\\u2019s screenless line. Sign in with the email on your account.</p>' +
-        '<div class="form-inline"><input id="email" type="email" placeholder="you@company.com" size="24">' +
+      : '<p>Enter the email on your screenless account and we\\u2019ll send you a one-time code. ' +
+        'No password.</p>' +
+        '<p class="dim">Signed in, you set up your team: who may call the line and at what level, invites, and billing.</p>' +
+        '<div class="form-inline"><input id="email" type="email" autocomplete="email" placeholder="you@company.com" size="24">' +
         '<button class="act" id="go">Send code</button></div>') +
     '<div class="err" id="err"></div></div>';
   var go = document.getElementById('go');

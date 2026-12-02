@@ -91,10 +91,19 @@ async function api<T>(base: string, path: string, o: ApiOptions = {}): Promise<T
   return parsed as T;
 }
 
+/**
+ * The address the terminal sends people to: the team page's sign-in. Signed
+ * out it asks for an email and mails a one-time code; signed in it forwards to
+ * the team. Built from the Worker's teamUrl, so a self-hosted Worker works.
+ */
+function loginUrl(teamUrl?: string): string {
+  return new URL("/login", teamUrl ?? SITE).href;
+}
+
 function paywall(message?: string, teamUrl?: string): never {
   console.error(`\n${c.red("✗")} ${message ?? "your team is out of screenless credit"}`);
   console.error(
-    `\n  An admin can top up on the billing tab:\n  ${c.cyan(teamUrl ?? `${SITE}/team`)}\n`,
+    `\n  An admin can top up on the billing tab:\n  ${c.cyan(loginUrl(teamUrl))}\n`,
   );
   exit(1);
 }
@@ -172,8 +181,8 @@ async function showCredit(base: string, token: string): Promise<boolean> {
   console.log(`${c.red("✗")} ${c.bold(`your team has no call minutes left: ${describe(status)}`)}`);
   console.log(
     status.isAdmin
-      ? `  Start the team plan on the billing tab: ${c.cyan(status.teamUrl)}`
-      : `  Ask a team admin to start the team plan: ${c.cyan(status.teamUrl)}`,
+      ? `  Start the team plan on the billing tab: ${c.cyan(loginUrl(status.teamUrl))}`
+      : `  Ask a team admin to start the team plan: ${c.cyan(loginUrl(status.teamUrl))}`,
   );
   return false;
 }
@@ -189,8 +198,8 @@ async function billing(args: string[]): Promise<void> {
   // Topping up, statistics, who-costs-what: all on the billing tab, which is
   // admin-only — the terminal only ever points there.
   if (args.includes("--manage") || !status.active) {
-    console.log(`  ${c.cyan(status.teamUrl)}`);
-    if (args.includes("--manage")) await openInBrowser(status.teamUrl);
+    console.log(`  ${c.cyan(loginUrl(status.teamUrl))}`);
+    if (args.includes("--manage")) await openInBrowser(loginUrl(status.teamUrl));
   }
 }
 
@@ -214,8 +223,8 @@ async function teamCmd(args: string[] = []): Promise<void> {
   console.log(`${c.bold(me.org.name)} ${c.dim(`· ${me.org.members} member${me.org.members === 1 ? "" : "s"} · ${money(me.org.creditCents)} credit · you are ${me.user.role}`)}`);
   console.log(`${c.bold("team line")}   ${me.inboundNumber}`);
   console.log(`${c.bold("watching")}    ${me.watchers} terminal${me.watchers === 1 ? "" : "s"}`);
-  console.log(`\n  ${c.cyan(me.teamUrl)} ${c.dim("— invite people, roles, billing")}`);
-  await openInBrowser(me.teamUrl);
+  console.log(`\n  ${c.cyan(loginUrl(me.teamUrl))} ${c.dim("— sign in with an emailed code to manage people, levels, billing")}`);
+  await openInBrowser(loginUrl(me.teamUrl));
 }
 
 interface OrgLevels {
