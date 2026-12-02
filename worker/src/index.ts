@@ -603,10 +603,13 @@ async function placeCall(req: Request, env: Env, origin: string): Promise<Respon
   const gate = await requireCredit(env, s.phone);
   if (gate instanceof Response) return gate;
 
-  const { prompt, at, hold, to, reference } = (await req.json().catch(() => ({}))) as {
+  const { prompt, at, hold, to, reference, items } = (await req.json().catch(() => ({}))) as {
     prompt?: string;
     /** Background the voice explains from when asked (`--brief-file`). */
     reference?: string;
+    /** A brief in parts (`--brief-file` with headings): a voice per item,
+     *  each with its whole detail, in one call. */
+    items?: Array<{ title?: unknown; detail?: unknown }>;
     at?: string;
     hold?: boolean;
     /** Teammate targets: emails, phones, or ["all"]. Absent means call yourself. */
@@ -622,6 +625,10 @@ async function placeCall(req: Request, env: Env, origin: string): Promise<Respon
   // voice saying "that is not in my notes" to every "what is this about".
   if (reference !== undefined && (typeof reference !== "string" || reference.length > MAX_REFERENCE_CHARS))
     return fail(400, `reference too long (max ${MAX_REFERENCE_CHARS} chars)`);
+  const parts = items === undefined ? undefined : checkItems(items, reference);
+  if (typeof parts === "string") return fail(400, parts);
+  // With items the call is a conference: a GPT-Live session per item.
+  const brief = parts ? { items: parts, transport: "conference" as const } : {};
 
   // The voice follows whatever language the caller speaks — the model
   // switches on its own, so there is nothing to configure or pass down.
@@ -654,6 +661,7 @@ async function placeCall(req: Request, env: Env, origin: string): Promise<Respon
         queued: false,
         initiatedBy: gate.user.id,
         reference,
+        ...brief,
       });
       if (r.ok) placed.push({ callId: r.callId, to: m.phone!, name: m.name || m.email || m.phone! });
       else failed.push({ to: m.phone!, error: r.error });
@@ -671,7 +679,7 @@ async function placeCall(req: Request, env: Env, origin: string): Promise<Respon
   // means "my configured call time". Testing it for truth sent that case down
   // the dial-now path — the one thing a 03:00 loop must never do.
   if (at !== undefined || hold) {
-    if (reference) return fail(400, "--brief-file works on a call placed now, not on a parked one");
+    if (reference || parts) return fail(400, "--brief-file works on a call placed now, not on a parked one");
     const parked = await schedule.parkBrief(env, s.phone, { prompt, at, hold });
     if (!parked.ok) return fail(400, parked.error);
     return json({
@@ -691,6 +699,7 @@ async function placeCall(req: Request, env: Env, origin: string): Promise<Respon
     orgId: gate.org.id,
     queued: false,
     reference,
+    ...brief,
   });
   if (!result.ok) return fail(result.status, result.error);
 
@@ -1155,6 +1164,29 @@ async function sweepStaleInbound(env: Env): Promise<number> {
     if (await finishInbound(env, record.phone, "stale sweep")) n += 1;
   }
   return n;
+}
+
+/** A voice's instructions hold the call's own rules, the agenda, the shared
+ *  background and its item, under GPT-Live's 16,384 tokens (~55k chars). */
+const MAX_ITEM_CHARS = 40_000;
+const MAX_ITEMS_SHARED_CHARS = 8_000;
+/** All of a call's items are kept in one stash row. */
+const MAX_ITEMS_TOTAL_CHARS = 800_000;
+
+function checkItems(items: unknown, reference: string | undefined): Array<{ title: string; detail: string }> | string {
+  if (!Array.isArray(items) || items.length < 2 || items.length > 30) return "items: 2 to 30 of them";
+  const out: Array<{ title: string; detail: string }> = [];
+  for (const it of items as Array<{ title?: unknown; detail?: unknown }>) {
+    const title = typeof it?.title === "string" ? it.title.trim() : "";
+    const detail = typeof it?.detail === "string" ? it.detail.trim() : "";
+    if (!title || title.length > 200) return "each item needs a title of at most 200 chars";
+    if (detail.length > MAX_ITEM_CHARS) return `item "${title}" is ${detail.length} chars; at most ${MAX_ITEM_CHARS}`;
+    out.push({ title, detail });
+  }
+  if (out.reduce((n, it) => n + it.detail.length, 0) > MAX_ITEMS_TOTAL_CHARS) return `items: at most ${MAX_ITEMS_TOTAL_CHARS} chars in all`;
+  if ((reference ?? "").length > MAX_ITEMS_SHARED_CHARS)
+    return `with items, the text before the first heading is shared by every item's voice: at most ${MAX_ITEMS_SHARED_CHARS} chars`;
+  return out;
 }
 
 /** The most reference one call may carry. It goes in the instructions,

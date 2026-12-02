@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { splitItems } from "./items.js";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout, argv, exit, platform } from "node:process";
 import { createHash } from "node:crypto";
@@ -1489,13 +1490,29 @@ async function call(args: string[]): Promise<void> {
   if (!prompt) die('usage: screenless call "your prompt here" [--brief-file <file>] [--to <email|all>] [--at HH:MM]');
 
   // The agenda stays in the prompt, short enough to speak; the file is what
-  // the voice explains from when asked "what is this about?".
+  // the voice explains from when asked "what is this about?". A file with
+  // "## " headings is a brief in items: each heading an item's title, its
+  // section everything about it (ticket, related work, diff, the talk around
+  // it, up to 40k chars), and a voice of its own per item in one call, so no
+  // item's context crowds another's. Text above the first heading is shared.
   const briefFile = argFlag(args, "--brief-file");
   let reference: string | undefined;
+  let items: Array<{ title: string; detail: string }> | undefined;
   if (briefFile) {
     const { readFile } = await import("node:fs/promises");
-    reference = await readFile(briefFile, "utf8").catch((err) => die(`cannot read ${briefFile}: ${(err as Error).message}`));
-    if (reference.length > 36_000) die(`${briefFile} is ${reference.length} chars; the voice takes at most 36000`);
+    const text = await readFile(briefFile, "utf8").catch((err) => die(`cannot read ${briefFile}: ${(err as Error).message}`));
+    const parts = splitItems(text);
+    if (parts.items.length >= 2) {
+      items = parts.items;
+      reference = parts.shared || undefined;
+      for (const it of items)
+        if (it.detail.length > 40_000) die(`item "${it.title}" is ${it.detail.length} chars; one item takes at most 40000`);
+      if ((reference ?? "").length > 8_000) die(`the text above the first "## " heading is shared by every item: at most 8000 chars`);
+    } else {
+      reference = text;
+      if (reference.length > 36_000)
+        die(`${briefFile} is ${reference.length} chars; the voice takes at most 36000. Split it into items with "## " headings to send more.`);
+    }
   }
 
   const asJson = args.includes("--json");
@@ -1515,7 +1532,7 @@ async function call(args: string[]): Promise<void> {
       failed: Array<{ to: string; error: string }>;
     }>(cfg.apiUrl, "/calls", {
       method: "POST",
-      body: { prompt, to, reference },
+      body: { prompt, to, reference, items },
       token: cfg.token,
     });
 
@@ -1603,7 +1620,7 @@ async function call(args: string[]): Promise<void> {
 
   const { callId } = await api<{ callId: string }>(cfg.apiUrl, "/calls", {
     method: "POST",
-    body: { prompt, reference },
+    body: { prompt, reference, items },
     token: cfg.token,
   });
 
@@ -1924,7 +1941,9 @@ ${c.bold("Call options")}
   --hold               park it with no time at all — it waits until you ring in
   --brief-file <file>  background the voice explains items from when asked
                        (up to 36000 chars); keep the prompt itself the short,
-                       spoken agenda. Not with --at or --hold
+                       spoken agenda. With "## " headings it is a brief in
+                       items: one per heading, up to 40000 chars each, each
+                       with a voice of its own. Not with --at or --hold
   --json               emit the raw result instead of a formatted transcript
 
   With no --to, the call is to your own verified number. Teammate calls only
@@ -2064,3 +2083,4 @@ if (!handler) {
 }
 
 await Promise.resolve(handler(rest)).catch((err: Error) => die(err.message));
+
