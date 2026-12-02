@@ -82,7 +82,9 @@ export interface LiveConfig {
    *  voice when it says that item's title. `itemsAhead` also hands over the
    *  next one, so it is there before the voice moves on. */
   items?: Array<{ title: string; detail: string }>;
-  itemsVia?: "thinking" | "instructions";
+  /** "swap" (relay only): each item gets a voice of its own, started with
+   *  that item's whole detail in its instructions, the call so far as notes. */
+  itemsVia?: "thinking" | "instructions" | "swap";
   itemsAhead?: number;
   /** The line dialled this call (a ring-back, an outbound brief), so a
    *  mailbox may answer it: a greeting heard early hangs up. */
@@ -438,7 +440,13 @@ export class LiveCall {
       type: "session.start",
       session: {
         model: (this.liveModel ??= this.env.OPENAI_LIVE_MODEL || "gpt-live-1"),
-        instructions: [cfg.instructions, cfg.mode === "full" || cfg.unwatched || (cfg.teammate && !cfg.teammate.run) ? "" : RESTRICTED_NOTE].filter(Boolean).join("\n\n"),
+        instructions: [
+          cfg.instructions,
+          cfg.itemsVia === "swap" ? this.itemSection() : "",
+          cfg.mode === "full" || cfg.unwatched || (cfg.teammate && !cfg.teammate.run) ? "" : RESTRICTED_NOTE,
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
         audio: { format: { type: "audio/pcm", rate: this.rate }, output: { voice: cfg.voice } },
         delegation: { type: "client" },
       },
@@ -588,6 +596,14 @@ export class LiveCall {
       case "session.output_audio.delta":
         if (msg.delta) {
           this.voiceSpoke = true;
+          if (this.swapping?.startedAt) {
+            const w = this.swapping;
+            this.swapping = null;
+            const now = Date.now();
+            // What the caller hears as the gap: from the old voice going
+            // quiet to the new one's first audio.
+            log({ ev: "live swap", call: this.ourCallId, i: w.j, quietMs: w.quietAt - w.hopAt, startMs: w.startedAt! - w.quietAt, gapMs: now - w.quietAt });
+          }
           const pcm = decodePcm(msg.delta, "le");
           this.measureOut(pcm);
           this.toPhone(this.down.push(pcm));
@@ -615,7 +631,8 @@ export class LiveCall {
         this.heardEndMs = -1;
         for (const audio of this.early.splice(0)) this.send({ type: "session.input_audio.append", audio });
         if (this.greeted) {
-          this.resumeVoice();
+          if (this.swapping) this.continueItem();
+          else this.resumeVoice();
           break;
         }
         for (const note of this.earlyNotes.splice(0)) this.send(note);
@@ -1157,6 +1174,83 @@ export class LiveCall {
 
   /** Items whose detail the voice already has. */
   private itemsGiven = new Set<number>();
+  /** Swap mode: the item the current voice holds, the one it just named,
+   *  and the timing of a swap under way (for the "live swap" log). */
+  private itemNow = 0;
+  private swapTo: number | null = null;
+  private swapping: { j: number; hopAt: number; quietAt: number; startedAt?: number } | null = null;
+
+  /** Swap mode: what the voice for the current item is told, after the
+   *  agenda and the phone rules. */
+  private itemSection(): string {
+    const items = this.cfg?.items ?? [];
+    const it = items[this.itemNow];
+    if (!it) return "";
+    const next = items[this.itemNow + 1];
+    return [
+      `## Now: item ${this.itemNow + 1} of ${items.length}, "${it.title}"`,
+      "You are on this item. Everything known about it is below: answer any question about it from this, in plain words. Never read it out, and never read ids or numbers nobody asked for.",
+      next
+        ? `When the caller has decided this item and wants to move on, say only: "Next up: ${next.title}." Then stop talking: the next item reaches you after that.`
+        : "This is the last item: once it is decided, wrap up and say goodbye.",
+      "",
+      it.detail,
+    ].join("\n");
+  }
+
+  /** Swap mode: the voice named a later item; once it has finished saying
+   *  so, a new voice that holds that item takes over the call. */
+  private swapWhenQuiet(): void {
+    const tick = (): void => {
+      if (this.ended || this.swapTo === null) return;
+      if (Date.now() - this.voiceVoicedAt < 500) return void setTimeout(tick, 100);
+      void this.swapVoice();
+    };
+    tick();
+  }
+
+  private async swapVoice(): Promise<void> {
+    const j = this.swapTo!;
+    const hopAt = this.swapping?.hopAt ?? Date.now();
+    this.swapTo = null;
+    this.swapping = { j, hopAt, quietAt: Date.now() };
+    if (this.buf) await this.flush();
+    const old = this.ws;
+    this.itemNow = j;
+    if (!(await this.connectVoice())) {
+      this.swapping = null;
+      return void this.voiceLost();
+    }
+    try {
+      old?.send(JSON.stringify({ type: "session.close" }));
+      old?.close(1000, "swapped");
+    } catch {
+      /* already gone */
+    }
+  }
+
+  /** Swap mode: the new voice picks up where the last one stopped. */
+  private continueItem(): void {
+    const title = this.cfg?.items?.[this.itemNow]?.title ?? "";
+    if (this.swapping) this.swapping.startedAt = Date.now();
+    for (const m of this.noteMessages(this.notes.join("\n\n"))) this.send(m);
+    const sofar = this.lines
+      .slice(-30)
+      .map((l) => `${l.role === "user" ? "Caller" : "You"}: ${l.text}`)
+      .join("\n")
+      .slice(-6000);
+    for (let i = 0; i < sofar.length; i += 1600)
+      this.send({
+        type: "session.thinking.append",
+        delegation_id: null,
+        content: `${i ? "(continued) " : "The call so far (you are the same assistant, carrying on):\n"}${sofar.slice(i, i + 1600)}`,
+      });
+    this.send({
+      type: "session.instructions.append",
+      delegation_id: null,
+      content: `You are already in this call and have just said "Next up: ${title}." Carry straight on with this item: its gist in a sentence or two, then ask for the decision. Do not greet, and never mention any switch.`,
+    });
+  }
 
   /** The voice named an item: hand it that item's detail (and the next
    *  `itemsAhead`), unless it has them. */
@@ -1164,6 +1258,15 @@ export class LiveCall {
     const items = this.cfg?.items ?? [];
     const n = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     const heard = n(said);
+    if (this.cfg?.itemsVia === "swap") {
+      if (this.swapTo !== null || this.swapping) return;
+      const j = items.findIndex((item, i) => i > this.itemNow && heard.includes(n(item.title)));
+      if (j < 0) return;
+      this.swapTo = j;
+      this.swapping = { j, hopAt: Date.now(), quietAt: 0 };
+      log({ ev: "live item", call: this.ourCallId, i: j, why: "named", via: "swap" });
+      return this.swapWhenQuiet();
+    }
     items.forEach((item, i) => {
       if (this.itemsGiven.has(i) || !heard.includes(n(item.title))) return;
       for (let k = i; k <= Math.min(items.length - 1, i + (this.cfg?.itemsAhead ?? 0)); k++) this.giveItem(k, i === k ? "named" : "ahead");
@@ -1189,7 +1292,7 @@ export class LiveCall {
   private addReference(): void {
     // The first item, and as many ahead as asked: on 2 Dec, with only the
     // first given, the voice said the second's title and then fell silent.
-    if (this.cfg?.items?.length && !this.itemsGiven.size)
+    if (this.cfg?.items?.length && this.cfg.itemsVia !== "swap" && !this.itemsGiven.size)
       for (let k = 0; k <= (this.cfg.itemsAhead ?? 0); k++) this.giveItem(k, k ? "ahead" : "first");
     const ref = this.cfg?.reference?.trim();
     if (!ref || this.referenceGiven) return;

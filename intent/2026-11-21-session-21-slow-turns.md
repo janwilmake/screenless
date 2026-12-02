@@ -326,6 +326,22 @@ there, its `prep-meeting` plugs into screenless prep when present.
   that item was already given, as instructions it cut itself off
   mid-sentence. Thinking with the next item given ahead flowed like the
   all-in-the-prompt control. --brief-file moved into the instructions.
+- 2 Dec: Jan, on a brief per item: a ticket plus related work, code
+  changes and the talk around it is "muuuch more" than 1.5k chars; a
+  lookup during the call is "a terrible experience! it takes far too
+  long"; a fresh voice per item "i wanna experiment with that ... can we
+  turn it into a singel recording though?". Built as itemsVia "swap" on
+  the relay: when the voice says the next title, a new GPT-Live session
+  starts with that item's whole detail in its instructions and the call
+  so far as notes; the phone leg, transcript and recording stay one. Test
+  (d4f7f25b, three items of ~26k chars each: ticket, 12 related tickets,
+  a PR diff, a Slack thread): swaps after 1.1-1.4 s of the old voice
+  finishing, then 1.4-1.6 s to the new voice's first audio (session start
+  ~1.0-1.15 s with ~30k chars of instructions). Four of five facts buried
+  in the detail answered (a footnote demand deep in Slack, 14 bike spots
+  in a diff, two months free, legal's ask); it declined "what does the
+  code change the step to", saying it cannot check during the call. One
+  recording of the whole call.
 
 Open: OpenAI's answer on EU residency and inbound SIP; the agenda test in a
 real meeting with the EU Recall key; whether SIP
