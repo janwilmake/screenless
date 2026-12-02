@@ -41,9 +41,17 @@ import type { Env } from "./index";
 import * as db from "./db";
 import * as telnyx from "./telnyx";
 import * as sip from "./sip";
-import { afterCallEnded } from "./index";
+import { afterCallEnded, markVoicemail } from "./index";
 import { ByteOrder, Resampler, decodePcm, encodePcm, meanAbs, PHONE_RATE, VOICE_RATE } from "./audio";
-import { callerSaysBye, callerAsksHangup, voiceSaysBye, HANGUP_AFTER_MS, HANGUP_ON_REQUEST_MS } from "./farewell";
+import {
+  callerSaysBye,
+  callerAsksHangup,
+  voiceSaysBye,
+  soundsLikeVoicemail,
+  HANGUP_AFTER_MS,
+  HANGUP_ON_REQUEST_MS,
+  VOICEMAIL_WINDOW_MS,
+} from "./farewell";
 
 /** What the call's requests may do on the owner's machine. */
 export type CallMode = "full" | "restricted";
@@ -64,6 +72,9 @@ export interface LiveConfig {
   callSid: string;
   /** Test rings only: the one watcher repo allowed to serve this call. */
   onlyRepo?: string;
+  /** The line dialled this call (a ring-back, an outbound brief), so a
+   *  mailbox may answer it: a greeting heard early hangs up. */
+  placed?: boolean;
   /** No terminal serves this call: an outbound brief, or a ring-in with no
    *  watcher. Nothing is handed off; the transcript goes to the queue. */
   unwatched?: boolean;
@@ -685,6 +696,7 @@ export class LiveCall {
     // Both said goodbye, in either order; or the caller asked to be hung up
     // on, which needs no goodbye back. Noise lines change nothing.
     if (b.role === "user") {
+      if (this.cfg?.placed && !this.ended && this.isMailbox(text)) return this.hangUpOnMailbox();
       if (!isNoise(text)) {
         this.callerBye = callerSaysBye(text);
         this.hangupAsked = callerAsksHangup(text);
@@ -696,6 +708,25 @@ export class LiveCall {
       if (this.callerBye || this.hangupAsked) this.scheduleHangup(HANGUP_AFTER_MS);
     }
     await this.persist();
+  }
+
+  /** Early in a call the line placed, words only a recording says. Timed
+   *  from the far end's first line: the greeting starts when it picks up. */
+  private isMailbox(text: string): boolean {
+    const first = this.lines.find((l) => l.role === "user");
+    if (first && Date.now() - Date.parse(first.at) > VOICEMAIL_WINDOW_MS) return false;
+    return soundsLikeVoicemail(text);
+  }
+
+  /** Nobody is there: hang up rather than talk into the mailbox. */
+  private async hangUpOnMailbox(): Promise<void> {
+    console.log("live call reached voicemail, hanging up", this.ourCallId);
+    const rec = await db.getCall(this.env, this.ourCallId);
+    if (rec && !rec.voicemail) {
+      rec.transcript = this.lines.slice();
+      await markVoicemail(this.env, this.ourCallId, rec);
+    }
+    await this.finish("voice");
   }
 
   /** Both said goodbye: hang up once the caller has stayed quiet a moment.

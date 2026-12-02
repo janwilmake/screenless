@@ -46,3 +46,28 @@ export const HANGUP_AFTER_MS = 2500;
 /** How long after "please hang up" the line waits for the voice's goodbye
  *  before hanging up without one. */
 export const HANGUP_ON_REQUEST_MS = 6000;
+
+/**
+ * A voicemail greeting, or the mailbox menu after it, heard at the start of a
+ * call the line placed. On 26 Nov a ring-back reached Jan's voicemail ("Ik
+ * ben momenteel niet bereikbaar…"), the voice answered the greeting as a
+ * request and talked into the mailbox until "To send your message, press 1".
+ * Telnyx's answering-machine detection is not the fix: it hung up on two of
+ * four real people. So these are words a recording says and a person who
+ * picks up does not, kept narrow like the goodbyes: no bare "voicemail",
+ * which the owner may well be calling about.
+ */
+const VOICEMAIL = [
+  /\bafter the (tone|beep)\b|\bto (send|replay|re-?record|listen to) (your|the) message\b|\bpress (1|one|2|two|pound|hash|star)\b/,
+  /\b(i'?m|i am|we'?re|we are) (currently |not )?(not available|unavailable)\b|\b(can'?t|cannot) (take|come to|answer) (your call|the phone)\b/,
+  /\bthe (person|number|subscriber|customer) you (are calling|have (called|dialed|dialled))\b/,
+  /\b(ik ben|we zijn|wij zijn) (momenteel |op dit moment |nu |even )?niet bereikbaar\b|\b(abonnee|nummer)\b.*\bniet bereikbaar\b/,
+  /\bspreek (dan |gerust )?(een |uw |je )?(bericht|boodschap) in\b|\bna de (piep|toon)\b|\bom (je|uw) bericht (te versturen|te verzenden|opnieuw)\b|\bdruk (op )?(1|een|één|2|twee|hekje|sterretje)\b/,
+];
+
+/** The far end is a mailbox, not a person. */
+export const soundsLikeVoicemail = (text: string): boolean => VOICEMAIL.some((r) => r.test(norm(text)));
+
+/** How long into a placed call a greeting can still be a mailbox's: a
+ *  greeting and its menu take about 25 s (26 Nov: 22 s). */
+export const VOICEMAIL_WINDOW_MS = 45_000;

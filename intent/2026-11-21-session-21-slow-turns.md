@@ -270,6 +270,20 @@ there, its `prep-meeting` plugs into screenless prep when present.
   may delete em"). RESEND_API_KEY is now a sending-only key for
   screenless.sh; a login code was delivered to Jan's own address.
 
+- 2 Dec: Jan: "we are using /team for login, even though its kinda login so
+  lets put it on /login and open that through cli, not /team. and make it
+  clear that here you fill your email to get a OTP to login and configure
+  stuff". The page answers at /login too and switches its address with the
+  sign-in state; the CLI prints and opens /login; the copy says a one-time
+  code comes by email, no password, and what signing in is for.
+
+- 2 Dec: Jan decided the open question from 26 Nov: "yes, voicemail should
+  be hangedup on on a ringback. fix that". Not with Telnyx's detection (it
+  hung up on two of four real people): the live call hangs up when the far
+  end's first 45 s sound like a mailbox ("ik ben momenteel niet bereikbaar",
+  "press 1"), narrow phrases tested against people talking about voicemail.
+  Outbound briefs over SIP, which had no detection at all, get the same.
+
 Open: OpenAI's answer on EU residency and inbound SIP; the agenda test in a
 real meeting with the EU Recall key; whether SIP
 straight from Telnyx to OpenAI cuts the ~0.55 s phone path; standby seen

@@ -490,6 +490,8 @@ async function startCall(
     voice: env.OPENAI_VOICE,
     accountSid: "",
     callSid: "",
+    // Over SIP no Telnyx detection runs, so the brief listens for a mailbox.
+    placed: true,
   };
   await db.stashPut(env, `voice:${callId}`, JSON.stringify(cfg), 7200);
 
@@ -793,8 +795,9 @@ const RING_BACK_DELAY_MS = 2_000;
  * is the one they verified, not the caller id, so a spoofed ring-in can only
  * ever ring the real owner. What they hear when they pick up is decided then,
  * in `/texml/ring-back`, since a watcher may have come or gone meanwhile.
- * No answering-machine detection: they called a moment ago, so a person is
- * holding the phone, and a false "machine" would hang up on them.
+ * No answering-machine detection from Telnyx: it hangs up on real people.
+ * Their phone can still divert to voicemail, so the live call listens for a
+ * mailbox greeting instead and hangs up on that (`placed`, 2 Dec).
  */
 async function ringBack(env: Env, user: db.User, org: db.Org, origin: string): Promise<void> {
   if (!env.TELNYX_TEXML_APP_ID || !user.phone) return;
@@ -836,7 +839,7 @@ async function answerRingBack(req: Request, env: Env, callId: string): Promise<R
   if (!record || !user || !org) return sayHangup("Sorry, this call could not be connected. Goodbye.");
   record.status = "answered";
   await saveCall(env, callId, record);
-  return ringInXml(env, { callId, user, org, params: await inboundBody(req), mode: "full" });
+  return ringInXml(env, { callId, user, org, params: await inboundBody(req), mode: "full", placed: true });
 }
 
 /**
@@ -856,6 +859,8 @@ async function ringInXml(
     mode: CallMode;
     /** Test rings only: the one watcher repo allowed to serve the call. */
     testRepo?: string;
+    /** The line dialled this leg (the ring-back), so a mailbox may answer it. */
+    placed?: boolean;
   },
 ): Promise<Response> {
   const { callId, user, org, testRepo } = o;
@@ -904,6 +909,7 @@ async function ringInXml(
       voice: env.OPENAI_VOICE,
       accountSid: o.params.AccountSid ?? "",
       callSid: o.params.CallSid ?? "",
+      ...(o.placed ? { placed: true } : {}),
       ...(testRepo ? { onlyRepo: testRepo } : {}),
       ...(owner
         ? {
@@ -938,6 +944,7 @@ async function ringInXml(
     voice: env.OPENAI_VOICE,
     accountSid: o.params.AccountSid ?? "",
     callSid: o.params.CallSid ?? "",
+    ...(o.placed ? { placed: true } : {}),
   };
   await db.stashPut(env, `voice:${callId}`, JSON.stringify(quiet), 7200);
   return xml(await liveStreamXml(env, callId));
@@ -1446,6 +1453,20 @@ async function watchDone(req: Request, env: Env): Promise<Response> {
 /* ---------------------------------------------------------------- webhooks */
 
 /** Puts a brief back on the shelf, held, after a call that did not reach a person. */
+/**
+ * A mailbox took the call: nobody listened. Marked failed, so it is neither
+ * billed nor queued for a watcher, and a held brief goes back to wait for its
+ * retry. Telnyx's detection says so on a relayed brief; the live call itself
+ * on a call the line placed, from the greeting's words (`soundsLikeVoicemail`).
+ */
+export async function markVoicemail(env: Env, callId: string, record: CallRecord): Promise<void> {
+  record.voicemail = true;
+  record.status = "failed";
+  record.endedAt = Date.now();
+  await saveCall(env, callId, record);
+  await reparkHeld(env, record.phone, callId);
+}
+
 async function reparkHeld(env: Env, phone: string, callId: string): Promise<void> {
   const brief = await schedule.loadBrief(env, phone);
   if (brief && brief.callId === callId) {
@@ -1480,11 +1501,7 @@ async function handleWebhook(
     // read to a machine.
     const answeredBy = String(payload.AnsweredBy ?? payload.answered_by ?? "").toLowerCase();
     if ((answeredBy.startsWith("machine") || answeredBy === "fax") && !record.voicemail) {
-      record.voicemail = true;
-      record.status = "failed";
-      record.endedAt = Date.now();
-      await saveCall(env, callId, record);
-      await reparkHeld(env, record.phone, callId);
+      await markVoicemail(env, callId, record);
       const accountSid = String(payload.AccountSid ?? "");
       const callSid = String(payload.CallSid ?? "");
       if (accountSid && callSid) {
