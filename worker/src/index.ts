@@ -53,6 +53,10 @@ export interface Env {
   STRIPE_SECRET_KEY: string;
   /** Signing secret for the Stripe webhook endpoint. */
   STRIPE_WEBHOOK_SECRET: string;
+  // On Firmkit STRIPE_WEBHOOK_SECRET is Firmkit's own; the old account's has this name
+  STRIPE_WEBHOOK_SIGNING_SECRET?: string;
+  STRIPE_KEY?: string;
+  STRIPE_API_HOST?: string;
   /** Sends the nightly edition. Without it the outbox fills and never drains. */
   RESEND_API_KEY: string;
 

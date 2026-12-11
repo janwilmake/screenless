@@ -27,6 +27,14 @@ import * as db from "./db";
 
 const STRIPE_API = "https://api.stripe.com/v1";
 
+// New payments go to Firmkit's Stripe with its test key only (the preview).
+// Live stays on the old account until the switch.
+export function stripeAccount(env: Pick<Env, "STRIPE_SECRET_KEY" | "STRIPE_KEY" | "STRIPE_API_HOST">) {
+  return env.STRIPE_KEY?.startsWith("opsk_test_")
+    ? { api: `https://${env.STRIPE_API_HOST}/v1`, key: env.STRIPE_KEY }
+    : { api: STRIPE_API, key: env.STRIPE_SECRET_KEY };
+}
+
 /** Topup sizes offered on the billing tab, in cents. */
 export const TOPUP_OPTIONS = [1000, 2500, 10000];
 
@@ -35,7 +43,7 @@ export const TOPUP_OPTIONS = [1000, 2500, 10000];
  * pre-Stripe deploy fully usable. It fails open by omission, never by error:
  * an unconfigured paywall that 500s on every call is worse than no paywall.
  */
-export const billingEnabled = (env: Env): boolean => Boolean(env.STRIPE_SECRET_KEY);
+export const billingEnabled = (env: Env): boolean => Boolean(stripeAccount(env).key);
 
 export { PLAN_CENTS, PLAN_SECS, TRIAL_SECS, planActive, trialActive, includedLeft, entitled, chatAllowed } from "./plan";
 import { PLAN_CENTS, PLAN_SECS, TRIAL_SECS, planActive, trialActive, includedLeft } from "./plan";
@@ -119,10 +127,11 @@ async function stripe<T>(
   params?: Record<string, unknown>,
   idempotencyKey?: string,
 ): Promise<T> {
-  const res = await fetch(`${STRIPE_API}${path}`, {
+  const account = stripeAccount(env);
+  const res = await fetch(`${account.api}${path}`, {
     method: params ? "POST" : "GET",
     headers: {
-      Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
+      Authorization: `Bearer ${account.key}`,
       ...(params ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
       ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
     },
@@ -386,7 +395,9 @@ async function verifySignature(
 }
 
 export async function handleWebhook(req: Request, env: Env): Promise<Response> {
-  if (!env.STRIPE_WEBHOOK_SECRET) {
+  // Both accounts send events while subscriptions of both run
+  const secrets = [env.STRIPE_WEBHOOK_SIGNING_SECRET, env.STRIPE_WEBHOOK_SECRET].filter((x): x is string => !!x);
+  if (!secrets.length) {
     return new Response(JSON.stringify({ error: "billing webhook not configured" }), {
       status: 503,
       headers: { "Content-Type": "application/json" },
@@ -395,7 +406,9 @@ export async function handleWebhook(req: Request, env: Env): Promise<Response> {
 
   const body = await req.text();
   const signature = req.headers.get("Stripe-Signature") ?? "";
-  if (!(await verifySignature(body, signature, env.STRIPE_WEBHOOK_SECRET))) {
+  let valid = false;
+  for (const secret of secrets) valid ||= await verifySignature(body, signature, secret);
+  if (!valid) {
     return new Response(JSON.stringify({ error: "bad signature" }), {
       status: 400,
       headers: { "Content-Type": "application/json" },
