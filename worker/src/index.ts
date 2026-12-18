@@ -5,7 +5,7 @@ import * as schedule from "./schedule";
 import * as db from "./db";
 import * as team from "./team";
 import { session, sign, webhookToken, safeEqual } from "./auth";
-import { scheduleMail, sweepOutbox, sendEmailCode, isEmail } from "./mail";
+import { scheduleMail, sweepOutbox, sendEmailCode, isEmail, mailKey } from "./mail";
 import {
   json,
   fail,
@@ -55,6 +55,8 @@ export interface Env {
   STRIPE_WEBHOOK_SECRET: string;
   /** Sends the nightly edition. Without it the outbox fills and never drains. */
   RESEND_API_KEY: string;
+  /** Set by Firmkit when the app has "email": true; used before RESEND_API_KEY. */
+  RESEND_KEY?: string;
 
   // vars — set in wrangler.jsonc
   TELNYX_FROM_NUMBER: string;
@@ -2260,7 +2262,7 @@ export default {
       if (method === "POST" && path === "/email/start") {
         const s = await authed(req, env);
         if (!s) return fail(401, "not authenticated — run `screenless setup`");
-        if (!env.RESEND_API_KEY) return fail(503, "mail is not configured on this Worker");
+        if (!mailKey(env)) return fail(503, "mail is not configured on this Worker");
 
         const { email } = (await req.json().catch(() => ({}))) as { email?: string };
         if (typeof email !== "string" || !isEmail(email)) return fail(400, "a valid email is required");
@@ -2423,7 +2425,7 @@ export default {
    * members who joined a day ago and never verified a phone.
    */
   async scheduled(_event: ScheduledController, env: Env): Promise<void> {
-    if (env.RESEND_API_KEY) {
+    if (mailKey(env)) {
       const { sent, failed } = await sweepOutbox(env);
       if (sent || failed) console.log(`outbox swept: ${sent} sent, ${failed} failed`);
       await sweepPhoneReminders(env).catch((err) =>

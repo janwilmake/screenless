@@ -14,6 +14,11 @@ import { layout, mdToHtml, codeBlock, esc } from "./emailhtml";
 
 /** Cap a single attachment. A newspaper that big is a bug, not an edition. */
 const MAX_BYTES = 12 * 1024 * 1024;
+/** Firmkit's email takes at most 2 MB of attachments. */
+const MAX_BYTES_FIRMKIT = 2 * 1024 * 1024;
+
+/** On Firmkit its own email key (RESEND_KEY, "email": true); elsewhere your Resend key. */
+export const mailKey = (env: Env): string | undefined => env.RESEND_KEY || env.RESEND_API_KEY;
 
 interface OutboxItem {
   to: string;
@@ -72,12 +77,12 @@ export async function sendHtml(
   html: string,
   text: string,
 ): Promise<void> {
-  if (!env.RESEND_API_KEY) throw new Error("RESEND_API_KEY is not set");
+  if (!mailKey(env)) throw new Error("RESEND_API_KEY is not set");
 
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      Authorization: `Bearer ${mailKey(env)}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
@@ -137,8 +142,9 @@ export async function scheduleMail(
     return { ok: false, status: 400, error: "contentBase64 or text is required" };
 
   // base64 is 4 chars per 3 bytes; check before decoding anything.
-  if ((contentBase64.length * 3) / 4 > MAX_BYTES)
-    return { ok: false, status: 413, error: `attachment exceeds ${MAX_BYTES / 1024 / 1024}MB` };
+  const maxBytes = env.RESEND_KEY ? MAX_BYTES_FIRMKIT : MAX_BYTES;
+  if ((contentBase64.length * 3) / 4 > maxBytes)
+    return { ok: false, status: 413, error: `attachment exceeds ${maxBytes / 1024 / 1024}MB` };
   if (text.length > 64 * 1024) return { ok: false, status: 413, error: "text exceeds 64KB" };
 
   const at = typeof b.at === "string" ? b.at : "";
@@ -211,7 +217,7 @@ export async function sweepOutbox(env: Env): Promise<{ sent: number; failed: num
 }
 
 async function send(item: OutboxItem, contentBase64: string, env: Env): Promise<void> {
-  if (!env.RESEND_API_KEY) throw new Error("RESEND_API_KEY is not set");
+  if (!mailKey(env)) throw new Error("RESEND_API_KEY is not set");
 
   // The loop hands over markdown-ish text; the inbox gets it rendered inside
   // the branded frame. The plain-text part keeps the raw original.
@@ -229,25 +235,31 @@ async function send(item: OutboxItem, contentBase64: string, env: Env): Promise<
     item.subject,
   );
 
-  const res = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${env.RESEND_API_KEY}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      from: env.MAIL_FROM || "screenless <press@screenless.sh>",
-      // Comma-joined in the row; the whole team on one send. Teammates seeing
-      // each other in the To line is a feature of a team paper, not a leak.
-      to: item.to.split(","),
-      subject: item.subject,
-      html,
-      text,
-      ...(contentBase64
-        ? { attachments: [{ filename: item.filename, content: contentBase64 }] }
-        : {}),
-    }),
-  });
+  // Comma-joined in the row; one email per person (Firmkit's email takes one recipient).
+  const errors: string[] = [];
+  for (const to of item.to.split(",")) {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${mailKey(env)}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: env.MAIL_FROM || "screenless <press@screenless.sh>",
+        to: [to],
+        subject: item.subject,
+        html,
+        text,
+        ...(contentBase64
+          ? { attachments: [{ filename: item.filename, content: contentBase64 }] }
+          : {}),
+      }),
+    });
 
-  if (!res.ok) throw new Error(`resend ${res.status}: ${await res.text()}`);
+    if (!res.ok) errors.push(`resend ${res.status}: ${await res.text()}`);
+  }
+  if (errors.length) {
+    console.error("mail not sent to some recipients", errors.length, errors[0]);
+    throw new Error(errors[0]);
+  }
 }
