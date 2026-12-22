@@ -21,8 +21,14 @@ interface Allowance {
   included_secs_used: number;
 }
 
+/** The old account's key, or Firmkit's (billing.ts stripeAccount). */
+interface StripeKeys {
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_KEY?: string;
+}
+
 /** Billing is off without a Stripe key, so `wrangler dev` stays usable. */
-const metered = (env: { STRIPE_SECRET_KEY?: string }): boolean => Boolean(env.STRIPE_SECRET_KEY);
+const metered = (env: StripeKeys): boolean => Boolean((env.STRIPE_KEY && !env.STRIPE_KEY.endsWith("_off")) || env.STRIPE_SECRET_KEY);
 
 const LIVE = new Set(["active", "trialing", "past_due"]);
 export const planActive = (org: Allowance, now = Date.now()): boolean =>
@@ -39,10 +45,10 @@ export function includedLeft(org: Allowance, now = Date.now()): number {
 
 /** Whether this org may place or take a call right now. On the plan, always:
  *  minutes past the included ones are invoiced, not blocked. */
-export const entitled = (env: { STRIPE_SECRET_KEY?: string }, org: Allowance): boolean =>
+export const entitled = (env: StripeKeys, org: Allowance): boolean =>
   !metered(env) || planActive(org) || includedLeft(org) > 0 || org.credit_cents > 0;
 
 /** Whether its WhatsApp messages are answered: chats are unlimited on the
  *  plan and in the trial, and never metered. */
-export const chatAllowed = (env: { STRIPE_SECRET_KEY?: string }, org: Allowance): boolean =>
+export const chatAllowed = (env: StripeKeys, org: Allowance): boolean =>
   !metered(env) || planActive(org) || trialActive(org) || org.credit_cents > 0;

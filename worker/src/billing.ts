@@ -27,6 +27,16 @@ import * as db from "./db";
 
 const STRIPE_API = "https://api.stripe.com/v1";
 
+// On Firmkit, payments go to Firmkit's Stripe (its test key in the preview, its
+// live key in production); elsewhere to the app's own account. Firmkit's
+// placeholder key while live payments are off ends in "_off": not a key.
+export const onFirmkit = (env: { STRIPE_KEY?: string }): boolean => Boolean(env.STRIPE_KEY && !env.STRIPE_KEY.endsWith("_off"));
+export function stripeAccount(env: Pick<Env, "STRIPE_SECRET_KEY" | "STRIPE_KEY" | "STRIPE_API_HOST">) {
+  return onFirmkit(env)
+    ? { api: `https://${env.STRIPE_API_HOST}/v1`, key: env.STRIPE_KEY }
+    : { api: STRIPE_API, key: env.STRIPE_SECRET_KEY };
+}
+
 /** Topup sizes offered on the billing tab, in cents. */
 export const TOPUP_OPTIONS = [1000, 2500, 10000];
 
@@ -35,7 +45,7 @@ export const TOPUP_OPTIONS = [1000, 2500, 10000];
  * pre-Stripe deploy fully usable. It fails open by omission, never by error:
  * an unconfigured paywall that 500s on every call is worse than no paywall.
  */
-export const billingEnabled = (env: Env): boolean => Boolean(env.STRIPE_SECRET_KEY);
+export const billingEnabled = (env: Env): boolean => Boolean(stripeAccount(env).key);
 
 export { PLAN_CENTS, PLAN_SECS, TRIAL_SECS, planActive, trialActive, includedLeft, entitled, chatAllowed } from "./plan";
 import { PLAN_CENTS, PLAN_SECS, TRIAL_SECS, planActive, trialActive, includedLeft } from "./plan";
@@ -119,10 +129,11 @@ async function stripe<T>(
   params?: Record<string, unknown>,
   idempotencyKey?: string,
 ): Promise<T> {
-  const res = await fetch(`${STRIPE_API}${path}`, {
+  const account = stripeAccount(env);
+  const res = await fetch(`${account.api}${path}`, {
     method: params ? "POST" : "GET",
     headers: {
-      Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
+      Authorization: `Bearer ${account.key}`,
       ...(params ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
       ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
     },
@@ -284,6 +295,9 @@ export async function createPlanCheckout(env: Env, org: db.Org, user: db.User): 
 async function syncSubscription(env: Env, sub: Subscription, orgId?: string): Promise<void> {
   const org = orgId ? await db.orgById(env, orgId) : sub.metadata?.orgId ? await db.orgById(env, sub.metadata.orgId) : await db.orgBySubscription(env, sub.id);
   if (!org) return;
+  // A team that pays with one subscription keeps it: an event about another one
+  // (an old account's, or a second checkout) doesn't replace it.
+  if (org.stripe_subscription_id && org.stripe_subscription_id !== sub.id && planActive(org)) return;
   const item = sub.items?.data?.[0];
   const start = (sub.current_period_start ?? item?.current_period_start ?? 0) * 1000;
   const end = (sub.current_period_end ?? item?.current_period_end ?? 0) * 1000;
@@ -386,6 +400,7 @@ async function verifySignature(
 }
 
 export async function handleWebhook(req: Request, env: Env): Promise<Response> {
+  // On Firmkit this is Firmkit's secret: the old account's events are no longer read.
   if (!env.STRIPE_WEBHOOK_SECRET) {
     return new Response(JSON.stringify({ error: "billing webhook not configured" }), {
       status: 503,
@@ -416,7 +431,14 @@ export async function handleWebhook(req: Request, env: Env): Promise<Response> {
     // The plan's renewals, failures and cancellations, when the endpoint
     // subscribes to them; refreshPlan covers it when it does not.
     if (event.type.startsWith("customer.subscription.")) {
-      await syncSubscription(env, event.data.object as unknown as Subscription);
+      // Stripe's current state, not the event's copy: a retried older event can't
+      // undo a newer one. One this account doesn't know is ignored.
+      const id = (event.data.object as unknown as Subscription).id;
+      const sub = await stripe<Subscription>(env, `/subscriptions/${id}`).catch((err) => {
+        if (err instanceof StripeError && err.status === 404) return null;
+        throw err;
+      });
+      if (sub) await syncSubscription(env, sub);
     }
   } catch (err) {
     // A 500 makes Stripe retry, which is what we want for a transient failure.
