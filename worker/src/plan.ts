@@ -28,7 +28,7 @@ interface StripeKeys {
 }
 
 /** Billing is off without a Stripe key, so `wrangler dev` stays usable. */
-const metered = (env: StripeKeys): boolean => Boolean(env.STRIPE_KEY || env.STRIPE_SECRET_KEY);
+const metered = (env: StripeKeys): boolean => Boolean((env.STRIPE_KEY && !env.STRIPE_KEY.endsWith("_off")) || env.STRIPE_SECRET_KEY);
 
 const LIVE = new Set(["active", "trialing", "past_due"]);
 export const planActive = (org: Allowance, now = Date.now()): boolean =>

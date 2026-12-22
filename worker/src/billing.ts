@@ -28,10 +28,11 @@ import * as db from "./db";
 const STRIPE_API = "https://api.stripe.com/v1";
 
 // On Firmkit, payments go to Firmkit's Stripe (its test key in the preview, its
-// live key in production); elsewhere to the app's own account. The old account's
-// webhook secret still verifies its events (handleWebhook).
+// live key in production); elsewhere to the app's own account. Firmkit's
+// placeholder key while live payments are off ends in "_off": not a key.
+export const onFirmkit = (env: { STRIPE_KEY?: string }): boolean => Boolean(env.STRIPE_KEY && !env.STRIPE_KEY.endsWith("_off"));
 export function stripeAccount(env: Pick<Env, "STRIPE_SECRET_KEY" | "STRIPE_KEY" | "STRIPE_API_HOST">) {
-  return env.STRIPE_KEY
+  return onFirmkit(env)
     ? { api: `https://${env.STRIPE_API_HOST}/v1`, key: env.STRIPE_KEY }
     : { api: STRIPE_API, key: env.STRIPE_SECRET_KEY };
 }
@@ -399,9 +400,8 @@ async function verifySignature(
 }
 
 export async function handleWebhook(req: Request, env: Env): Promise<Response> {
-  // Both accounts send events while subscriptions of both run
-  const secrets = [env.STRIPE_WEBHOOK_SIGNING_SECRET, env.STRIPE_WEBHOOK_SECRET].filter((x): x is string => !!x);
-  if (!secrets.length) {
+  // On Firmkit this is Firmkit's secret: the old account's events are no longer read.
+  if (!env.STRIPE_WEBHOOK_SECRET) {
     return new Response(JSON.stringify({ error: "billing webhook not configured" }), {
       status: 503,
       headers: { "Content-Type": "application/json" },
@@ -410,9 +410,7 @@ export async function handleWebhook(req: Request, env: Env): Promise<Response> {
 
   const body = await req.text();
   const signature = req.headers.get("Stripe-Signature") ?? "";
-  let valid = false;
-  for (const secret of secrets) valid ||= await verifySignature(body, signature, secret);
-  if (!valid) {
+  if (!(await verifySignature(body, signature, env.STRIPE_WEBHOOK_SECRET))) {
     return new Response(JSON.stringify({ error: "bad signature" }), {
       status: 400,
       headers: { "Content-Type": "application/json" },
@@ -433,7 +431,14 @@ export async function handleWebhook(req: Request, env: Env): Promise<Response> {
     // The plan's renewals, failures and cancellations, when the endpoint
     // subscribes to them; refreshPlan covers it when it does not.
     if (event.type.startsWith("customer.subscription.")) {
-      await syncSubscription(env, event.data.object as unknown as Subscription);
+      // Stripe's current state, not the event's copy: a retried older event can't
+      // undo a newer one. One this account doesn't know is ignored.
+      const id = (event.data.object as unknown as Subscription).id;
+      const sub = await stripe<Subscription>(env, `/subscriptions/${id}`).catch((err) => {
+        if (err instanceof StripeError && err.status === 404) return null;
+        throw err;
+      });
+      if (sub) await syncSubscription(env, sub);
     }
   } catch (err) {
     // A 500 makes Stripe retry, which is what we want for a transient failure.
