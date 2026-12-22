@@ -27,10 +27,11 @@ import * as db from "./db";
 
 const STRIPE_API = "https://api.stripe.com/v1";
 
-// New payments go to Firmkit's Stripe with its test key only (the preview).
-// Live stays on the old account until the switch.
+// On Firmkit, payments go to Firmkit's Stripe (its test key in the preview, its
+// live key in production); elsewhere to the app's own account. The old account's
+// webhook secret still verifies its events (handleWebhook).
 export function stripeAccount(env: Pick<Env, "STRIPE_SECRET_KEY" | "STRIPE_KEY" | "STRIPE_API_HOST">) {
-  return env.STRIPE_KEY?.startsWith("opsk_test_")
+  return env.STRIPE_KEY
     ? { api: `https://${env.STRIPE_API_HOST}/v1`, key: env.STRIPE_KEY }
     : { api: STRIPE_API, key: env.STRIPE_SECRET_KEY };
 }
@@ -293,6 +294,9 @@ export async function createPlanCheckout(env: Env, org: db.Org, user: db.User): 
 async function syncSubscription(env: Env, sub: Subscription, orgId?: string): Promise<void> {
   const org = orgId ? await db.orgById(env, orgId) : sub.metadata?.orgId ? await db.orgById(env, sub.metadata.orgId) : await db.orgBySubscription(env, sub.id);
   if (!org) return;
+  // A team that pays with one subscription keeps it: an event about another one
+  // (an old account's, or a second checkout) doesn't replace it.
+  if (org.stripe_subscription_id && org.stripe_subscription_id !== sub.id && planActive(org)) return;
   const item = sub.items?.data?.[0];
   const start = (sub.current_period_start ?? item?.current_period_start ?? 0) * 1000;
   const end = (sub.current_period_end ?? item?.current_period_end ?? 0) * 1000;
