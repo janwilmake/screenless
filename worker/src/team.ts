@@ -944,7 +944,9 @@ function renderBilling() {
   }
   html += '<p class="dim small" style="margin-top:10px">Used so far: ' + money(b.usedCents) + ' across ' + b.calls + ' call' + (b.calls === 1 ? '' : 's') +
     ' (' + minutes(b.usedSeconds) + ')</p>';
-  if (b.billingEnabled && st.kind !== 'plan' && st.creditCents > 0) {
+  // A team that used more than its credit pays that off with its next credit, so it needs the buttons most.
+  if (b.billingEnabled && st.kind !== 'plan' && st.creditCents !== 0) {
+    if (st.creditCents < 0) html += '<p class="dim small">You used ' + money(-st.creditCents) + ' more than your credit. It comes off the next credit you add. Calls bill ' + money(st.priceCentsPerMinute) + ' a minute.</p>';
     html += '<div class="form-inline">' + b.topupOptions.map(function (c) {
       return '<button class="ghost small" data-topup="' + c + '">Add ' + money(c) + ' credit</button>';
     }).join('') + '</div>';

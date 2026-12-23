@@ -182,7 +182,7 @@ Decisions taken without a specific instruction, each reversible cheaply.
   the trial's 2 hours as "a real meeting or two". Telnyx's Dutch-mobile rate
   and Recall's `web_4_core` surcharge are estimated, not read off an invoice.
 - Topup buttons at $10 / $25 / $100, custom amounts only via the API; bounds
-  $5–$1000 per topup.
+  $5–$1000 per topup. A team below zero sees them too *(session 22)*.
 - Billed per second at the minute rate, only for **completed** calls — a
   no-answer, a voicemail, or a menu hang-up costs the org nothing.
 - A call is allowed to push the balance below zero; the gate stops the next
